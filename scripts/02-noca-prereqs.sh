@@ -10,9 +10,18 @@ ensure_local_bin_path
 ARCH="$(host_arch)"
 
 log "Operator packages"
+# Ubuntu 26.04: qemu-kvm is a virtual package with Candidate: (none).
+# --no-install-recommends cannot pick a provider; install the KVM emulator
+# package for this arch instead (qemu-kvm still works on 22.04/24.04 as a
+# provider, but qemu-system-* is the real package on all of these).
+case "$ARCH" in
+  amd64) QEMU_SYSTEM_PKG=qemu-system-x86 ;;
+  arm64) QEMU_SYSTEM_PKG=qemu-system-arm ;;
+  *) die "No QEMU system package mapping for arch $ARCH" ;;
+esac
 apt_install \
   ca-certificates curl tar gzip lsof git jq python3 uidmap dbus-user-session \
-  qemu-kvm qemu-utils cpu-checker \
+  "$QEMU_SYSTEM_PKG" qemu-utils cpu-checker util-linux-extra acl \
   systemd tpm2-tss
 
 if ! groups | grep -qw kvm; then
@@ -40,6 +49,8 @@ sudo DEBIAN_FRONTEND=noninteractive apt-get install -y \
   docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
 sudo systemctl enable --now docker
 sudo usermod -aG docker "$USER"
+persist_docker_socket_acl
+grant_docker_socket_acl || true
 
 log "Installing Cosign ${COSIGN_VERSION} to /usr/local/bin (NOCA looks here, not PATH)"
 TMP="$(mktemp -d)"
@@ -65,12 +76,16 @@ multipass version || true
 ensure_docker_host
 echo
 ok "Prerequisites installed."
-if in_docker_group && wait_for_docker; then
+if wait_for_docker; then
   docker info | sed -n '1,12p'
+  if ! in_docker_group; then
+    warn "This shell is not yet in the docker group; socket ACL is in place so Docker should still work."
+    echo "  Prefer: sg docker -c '…' (do not reboot; that would bounce cursor-agent-worker)"
+  fi
 else
-  warn "This shell is not yet in the docker group."
-  echo "  Either:  newgrp docker"
-  echo "  Or reboot once (also picks up the kvm group and lingering user manager)."
+  warn "Docker CLI cannot talk to the engine yet."
+  echo "  Prefer: sg docker -c 'docker info'"
+  echo "  Avoid reboot while cursor-agent-worker is online."
   echo "  Then re-run: scripts/00-preflight.sh"
 fi
 echo

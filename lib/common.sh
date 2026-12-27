@@ -80,6 +80,35 @@ ensure_docker_host() {
   export DOCKER_HOST="${DOCKER_HOST:-unix:///var/run/docker.sock}"
 }
 
+docker_sock_path() {
+  local host="${DOCKER_HOST:-unix:///var/run/docker.sock}"
+  case "$host" in
+    unix://*) echo "${host#unix://}" ;;
+    *) echo /var/run/docker.sock ;;
+  esac
+}
+
+# systemd --user keeps supplementary groups from when the lingering manager
+# started. After usermod -aG docker, that manager (and cursor-agent-worker)
+# still cannot open docker.sock until a full re-login. An ACL on the socket
+# lets $USER through without restarting the worker.
+grant_docker_socket_acl() {
+  local sock
+  sock="$(docker_sock_path)"
+  [[ -S "$sock" ]] || return 1
+  command -v setfacl >/dev/null || return 1
+  sudo setfacl -m "u:${USER}:rw" "$sock"
+}
+
+persist_docker_socket_acl() {
+  sudo mkdir -p /etc/systemd/system/docker.service.d
+  sudo tee /etc/systemd/system/docker.service.d/noca-socket-acl.conf >/dev/null <<EOF
+[Service]
+ExecStartPost=/usr/bin/setfacl -m u:${USER}:rw /var/run/docker.sock
+EOF
+  sudo systemctl daemon-reload
+}
+
 in_docker_group() {
   id -nG | grep -qw docker
 }
@@ -90,6 +119,9 @@ wait_for_docker() {
   for i in $(seq 1 30); do
     if docker info >/dev/null 2>&1; then
       return 0
+    fi
+    if [[ "$i" -eq 1 ]]; then
+      grant_docker_socket_acl || true
     fi
     sleep 1
   done
