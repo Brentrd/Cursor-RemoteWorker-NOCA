@@ -14,6 +14,14 @@ On the mini PC, after cloning https://github.com/Brentrd/Cursor-RemoteWorker-NOC
 
 Headless login prints a URL. Open it on your laptop with the **same Cursor account** you are using in this chat.
 
+`--share-desktop` and `--computer-use` start a TigerVNC + XFCE desktop. On Ubuntu Server that often fails with `Timed out waiting for XFCE window manager`. The default unit is **shell-only** so the worker can register. Desktop sharing can wait until NOCA's Multipass VM is up.
+
+If the unit is crash-looping on an older install:
+
+```bash
+./scripts/fix-worker-unit.sh
+```
+
 If `cursor-agent status` prints `Not logged in`, the worker will exit 1 in a restart loop. Run:
 
 ```bash

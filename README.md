@@ -46,6 +46,14 @@ chmod +x scripts/*.sh
 
 I will take the remaining scripts from there.
 
+If the worker crash-loops with `Timed out waiting for XFCE window manager` (from `--share-desktop` on Ubuntu Server):
+
+```bash
+cd ~/noca-home
+git pull
+./scripts/fix-worker-unit.sh
+```
+
 If the worker crash-loops with `Authentication required` or `status` prints `Not logged in`:
 
 ```bash

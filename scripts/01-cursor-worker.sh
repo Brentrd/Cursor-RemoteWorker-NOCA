@@ -68,7 +68,9 @@ WorkingDirectory=${WORKER_DIR}
 Environment=HOME=${HOME}
 Environment=PATH=${HOME}/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 Environment=DOCKER_HOST=unix:///var/run/docker.sock
-ExecStart=${HOME}/.local/bin/cursor-agent worker --computer-use --share-desktop --name ${CURSOR_WORKER_NAME} --idle-release-timeout 0 --worker-dir ${WORKER_DIR} start
+# Shell-only worker. --share-desktop/--computer-use need a working XFCE WM and
+# were timing out on Ubuntu Server ("Timed out waiting for XFCE window manager").
+ExecStart=${HOME}/.local/bin/cursor-agent worker --name ${CURSOR_WORKER_NAME} --idle-release-timeout 0 --worker-dir ${WORKER_DIR} start
 Restart=always
 RestartSec=10
 
