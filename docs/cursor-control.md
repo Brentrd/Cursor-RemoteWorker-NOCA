@@ -14,6 +14,14 @@ On the mini PC, after cloning https://github.com/Brentrd/Cursor-RemoteWorker-NOC
 
 Headless login prints a URL. Open it on your laptop with the **same Cursor account** you are using in this chat.
 
+If `cursor-agent status` prints `Not logged in`, the worker will exit 1 in a restart loop. Run:
+
+```bash
+./scripts/login-cursor-worker.sh
+```
+
+That prints a URL for a headless box. Open it on your laptop, then the script restarts the unit.
+
 When the unit is up:
 
 ```bash

@@ -107,3 +107,16 @@ repo_or_home() {
     echo "${NOCA_HOME:-$HOME/noca-home}"
   fi
 }
+
+cursor_status_text() {
+  cursor-agent status 2>/dev/null || true
+}
+
+cursor_is_logged_in() {
+  [[ -n "${CURSOR_API_KEY:-}" ]] && return 0
+  local text
+  text="$(cursor_status_text)"
+  [[ -n "$text" ]] || return 1
+  echo "$text" | grep -qiE 'not logged in|unauthenticated|authentication required' && return 1
+  return 0
+}

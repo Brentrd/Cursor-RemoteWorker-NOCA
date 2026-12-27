@@ -41,14 +41,16 @@ fi
 log "Signing in to Cursor"
 if [[ -n "${CURSOR_API_KEY:-}" ]]; then
   ok "CURSOR_API_KEY is set; worker will use it."
-elif cursor-agent status >/dev/null 2>&1; then
-  ok "cursor-agent is already signed in: $(cursor-agent status 2>/dev/null | head -n 1 || true)"
+elif cursor_is_logged_in; then
+  ok "cursor-agent is already signed in: $(cursor_status_text | head -n 1)"
 else
   echo
   echo "Headless login: this prints a URL. Open it on your laptop, finish sign-in,"
   echo "then return here. Use the same Cursor account you are chatting with now."
   echo
   NO_OPEN_BROWSER=1 cursor-agent login
+  cursor_is_logged_in || die "Still not logged in. Re-run: NO_OPEN_BROWSER=1 cursor-agent login"
+  ok "Signed in: $(cursor_status_text | head -n 1)"
 fi
 
 log "Writing systemd user unit for worker $CURSOR_WORKER_NAME"
@@ -87,17 +89,23 @@ fi
 systemctl --user daemon-reload
 systemctl --user enable --now cursor-agent-worker.service
 
-sleep 2
+sleep 4
 systemctl --user --no-pager --full status cursor-agent-worker.service || true
+
+if ! systemctl --user is-active --quiet cursor-agent-worker.service; then
+  warn "Worker is not active. Last log lines:"
+  journalctl --user -u cursor-agent-worker -n 40 --no-pager || true
+  die "Worker failed to stay running. Fix login (scripts/login-cursor-worker.sh) and restart."
+fi
 
 log "Worker debug report"
 cursor-agent worker \
   --name "$CURSOR_WORKER_NAME" \
   --worker-dir "$WORKER_DIR" \
-  debug || true
+  debug
 
 echo
-ok "Worker unit is enabled."
+ok "Worker ${CURSOR_WORKER_NAME} is running."
 echo
 echo "In Cursor / Grok Build:"
 echo "  1. Refresh the machine picker. You should see '${CURSOR_WORKER_NAME}' under My Machines."

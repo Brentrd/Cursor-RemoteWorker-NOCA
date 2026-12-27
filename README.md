@@ -46,6 +46,14 @@ chmod +x scripts/*.sh
 
 I will take the remaining scripts from there.
 
+If the worker crash-loops with `Authentication required` or `status` prints `Not logged in`:
+
+```bash
+cd ~/noca-home
+git pull
+./scripts/login-cursor-worker.sh
+```
+
 Headless alternative to the browser login, if you already have a personal Cursor API key (Dashboard → API Keys):
 
 ```bash
