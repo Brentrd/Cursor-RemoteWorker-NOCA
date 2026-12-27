@@ -14,11 +14,41 @@ Cursor control is a separate outbound worker named **`noca-mini`**. After it is 
 
 See [docs/layout.md](docs/layout.md) for the diagram.
 
-## Hardware to aim for
+## This mini PC
+
+Live inventory of **bdastrup-mini** (Cursor My Machines name **`noca-mini`**), collected 2026-12-27. Headless: no monitor. BIOS DMI vendor/product strings are unset (`Default string`), which is common on small N100 boxes.
+
+| | On this box |
+| --- | --- |
+| Role | NOCA **operator** (CLI, Docker, OpenShell gateway, inference router) plus the Multipass **target VM**. Does not run the LLM locally. |
+| OS | Ubuntu Server 26.04.1 LTS (`resolute`), kernel `7.0.0-48-generic`, amd64 |
+| CPU | Intel N100 (Alder Lake-N), 4 cores / 4 threads, VT-x, `/dev/kvm` |
+| RAM | 16 GB (kernel `MemTotal` 15.6 GiB). About 9 GB free with NOCA up. 4 GB swap. |
+| Disk | 512 GB NVMe (`KPART512GBC2DVT`, 476.9 GiB). Root ext4: 468 G, **27 G used / 418 G free**. |
+| GPU | Intel UHD Graphics (Alder Lake-N iGPU). Unused by this kit; Nemotron is an NVIDIA API call. |
+| Display | None. The desktop NOCA clicks is a virtual Xfce session inside Multipass. |
+| Network | Wired `enp2s0` up. Wi-Fi `wlp3s0` down. Cursor worker is outbound HTTPS only. |
+| Firmware | Version 5.26 (2024-04-20) |
+
+Software on the operator (pinned by this repo):
+
+| | Version |
+| --- | --- |
+| NOCA CLI | 0.0.2 |
+| OpenShell gateway | 0.1.4 |
+| Docker Engine | 29.10.2 |
+| Cosign | v3.1.3 |
+| Multipass | 1.17.2 |
+| Target VM | Ubuntu 24.04 Xfce, controllers 0.0.2 on `:8000` / `:8001` / `:8002` |
+| Inference | Hosted `nvidia/nemotron-3.5-super-vl-120b-a12b` via `https://integrate.api.nvidia.com` |
+
+16 GB RAM is the kit **minimum**. The N100 can run the operator + one Multipass desktop + one sandbox; do not expect a second heavy VM. Disk is plenty. A discrete GPU would not help unless you later host a local NIM.
+
+## Hardware to aim for (other machines)
 
 | | Comfortable | Minimum |
 | --- | --- | --- |
-| OS | Ubuntu Server 24.04 | 22.04 |
+| OS | Ubuntu Server 24.04 | 22.04 (this kit also runs 26.04) |
 | CPU | amd64 or arm64 with VT-x / AMD-V | same |
 | RAM | 32 GB | 16 GB |
 | Disk | 80 GB free | 50 GB free |
