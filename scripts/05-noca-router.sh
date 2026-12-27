@@ -51,18 +51,20 @@ else
     --from-existing
 fi
 
-add_or_skip_route() {
+add_or_update_route() {
   local alias="$1" model="$2"
   if noca router route list --output json 2>/dev/null | grep -q "$alias"; then
-    warn "Route $alias already exists; leaving it."
+    log "Updating route $alias → $model"
+    noca router route update "$alias" --model "$model" --timeout 600 \
+      --provider "$NOCA_PROVIDER_NAME"
   else
     noca router route add --alias "$alias" --provider "$NOCA_PROVIDER_NAME" \
       --model "$model" --timeout 600
   fi
 }
 
-add_or_skip_route noca/planning "$PLANNING_MODEL"
-add_or_skip_route noca/general "$GENERAL_MODEL"
+add_or_update_route noca/planning "$PLANNING_MODEL"
+add_or_update_route noca/general "$GENERAL_MODEL"
 
 log "Starting the router (it reads NVIDIA_API_KEY from this process)"
 noca router start || warn "router start returned non-zero; checking status"

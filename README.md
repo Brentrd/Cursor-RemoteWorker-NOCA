@@ -81,7 +81,7 @@ export CURSOR_API_KEY='…'
 ./scripts/07-first-task.sh     # screenshot-and-describe smoke test
 ```
 
-`05` asks for an NVIDIA API key from [build.nvidia.com](https://build.nvidia.com/settings/api-keys). Default models in `config/models.env` are `nvidia/nemotron-3.5-super-vl` for both planning and vision. Override `PLANNING_MODEL` / `GENERAL_MODEL` if your catalog IDs differ.
+`05` asks for an NVIDIA API key from [build.nvidia.com](https://build.nvidia.com/settings/api-keys). Default models in `config/models.env` are `nvidia/nemotron-3.5-super-vl-120b-a12b` for both planning and vision (the API Catalog ID). Override `PLANNING_MODEL` / `GENERAL_MODEL` if your catalog IDs differ. Re-running `05` updates existing routes to match.
 
 Health dump:
 
