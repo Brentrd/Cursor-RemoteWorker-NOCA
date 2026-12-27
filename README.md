@@ -22,8 +22,8 @@ Live inventory of **bdastrup-mini** (Cursor My Machines name **`noca-mini`**), c
 | --- | --- |
 | Role | NOCA **operator** (CLI, Docker, OpenShell gateway, inference router) plus the Multipass **target VM**. Does not run the LLM locally. |
 | OS | Ubuntu Server 26.04.1 LTS (`resolute`), kernel `7.0.0-48-generic`, amd64 |
-| CPU | Intel N100 (Alder Lake-N), 4 cores / 4 threads, VT-x, `/dev/kvm` |
-| RAM | 16 GB (kernel `MemTotal` 15.6 GiB). About 9 GB free with NOCA up. 4 GB swap. |
+| CPU | Intel N100 (Alder Lake-N), 4 cores / 4 threads, 700–3400 MHz, VT-x, `/dev/kvm` (`kvm-ok`: acceleration can be used) |
+| RAM | 16 GB DDR4-2667, one SODIMM (second bank empty). Kernel `MemTotal` 15.6 GiB; about 9 GB free with NOCA up. 4 GB swap. |
 | Disk | 512 GB NVMe (`KPART512GBC2DVT`, 476.9 GiB). Root ext4: 468 G, **27 G used / 418 G free**. |
 | GPU | Intel UHD Graphics (Alder Lake-N iGPU). Unused by this kit; Nemotron is an NVIDIA API call. |
 | Display | None. The desktop NOCA clicks is a virtual Xfce session inside Multipass. |
