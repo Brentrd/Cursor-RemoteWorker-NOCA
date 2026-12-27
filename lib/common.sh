@@ -60,7 +60,8 @@ host_arch() {
 }
 
 mem_gb() {
-  awk '/MemTotal/ { printf "%.0f", $2 / 1024 / 1024 }' /proc/meminfo
+  # Round to the nearest SI GB so a 16 GB DIMM is not reported as 15 GiB.
+  awk '/MemTotal/ { printf "%.0f", $2 / 1000 / 1000 }' /proc/meminfo
 }
 
 disk_free_gb() {

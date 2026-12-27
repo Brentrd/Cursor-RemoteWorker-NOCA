@@ -41,6 +41,8 @@ if [[ "$MEM" -ge 32 ]]; then
   pass "RAM ${MEM} GB (comfortable for Docker sandbox + Multipass desktop VM)"
 elif [[ "$MEM" -ge 16 ]]; then
   pass "RAM ${MEM} GB (minimum for one Multipass desktop VM; keep other load light)"
+elif [[ "$MEM" -ge 15 ]]; then
+  pass "RAM ${MEM} GB (treat as a 16 GB machine; kernel MemTotal is often ~15.9)"
 else
   fail "RAM ${MEM} GB is below 16 GB. A Multipass Ubuntu desktop plus Docker will likely OOM."
 fi
