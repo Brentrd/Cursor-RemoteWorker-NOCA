@@ -9,7 +9,7 @@
   <body>
     <header class="top">
       <div>
-        <p class="kicker">bdastrup-mini · home-native</p>
+        <p class="kicker">bdastrup-mini.lan · home-native</p>
         <h1>NOCA command</h1>
       </div>
       <p id="health" class="health">Checking operator…</p>
@@ -24,26 +24,28 @@
           autofocus
           placeholder="Open https://finance.yahoo.com/quote/NVDA and report last price, currency, daily change, and as-of time from the page text. Do not use screenshots. Do not sign in or trade."
         ></textarea>
-        <p class="hint">English instructions for the VM desktop. Ctrl+Enter sends. The written answer appears below; a picture is optional.</p>
+        <p class="hint">English for the VM desktop. Ctrl+Enter sends. One sandbox, so one active task at a time is sanest.</p>
+        <label class="check">
+          <input id="ask-first" type="checkbox" />
+          Ask before each click (otherwise tools are pre-approved)
+        </label>
         <div class="row">
           <button id="start" type="button">Send</button>
-          <button id="stop" type="button" class="ghost" disabled>Stop</button>
         </div>
       </section>
 
       <section class="card">
-        <h2>Working</h2>
-        <p id="status-line" class="status empty">Idle. Type a command and press Send.</p>
-        <p id="job-id" class="hint" hidden></p>
-        <div id="approvals" hidden>
-          <h3>Waiting for approval</h3>
-          <div id="approval-list"></div>
+        <div class="row head">
+          <h2>Live tasks</h2>
+          <p id="board-meta" class="hint">Polling bdastrup-mini.lan…</p>
         </div>
+        <p id="open-empty" class="empty">Nothing running. Send a command above.</p>
+        <div id="open-list" class="task-list"></div>
       </section>
 
       <section class="card">
         <h2>Answer</h2>
-        <p id="result-empty" class="empty">When the agent finishes, the report shows here as text.</p>
+        <p id="result-empty" class="empty">When a task finishes, its written report shows here.</p>
         <div id="result" class="answer" hidden></div>
       </section>
 
@@ -64,19 +66,25 @@
       </section>
 
       <section class="card">
-        <h2>Recent</h2>
-        <p id="recent-empty" class="empty">Jobs you send from this page show up here.</p>
-        <ul id="recent" class="recent"></ul>
+        <h2>Recent (finished)</h2>
+        <p id="recent-empty" class="empty">Completed, failed, and stopped jobs land here.</p>
+        <div id="recent-list" class="task-list"></div>
       </section>
 
       <details class="card notes">
-        <summary>What you need to know</summary>
+        <summary>Statuses and what you can do</summary>
         <ul>
-          <li>This page must be served from the Orange Pi at <code>/noca/</code>. It calls the mini PC at <code>192.168.254.163:8788</code> — copy <code>web/</code> from the kit repo after each UI change.</li>
-          <li>Type what you want done on the VM, not a Linux shell. Give a direct URL. Say “do not use screenshots” unless you actually want vision (NVIDIA vision is the path that 503s).</li>
-          <li>The answer is text. The desktop picture is a still, not a live stream. One command at a time is sanest.</li>
-          <li>Do not reboot the mini PC. Do not put the NVIDIA key on the Pi. Stay on the LAN.</li>
+          <li><strong>Starting</strong> — planning. Pause or Cancel.</li>
+          <li><strong>Running</strong> — working on the VM. Pause or Cancel.</li>
+          <li><strong>Waiting for you</strong> — tool click or a question. Approve, Deny, Reply, or Cancel. Resume happens automatically after Approve/Deny/Reply.</li>
+          <li><strong>Paused</strong> — cooperative pause. Resume or Cancel.</li>
+          <li><strong>Interrupted</strong> — the runner died. Resume (recovery) or Cancel.</li>
+          <li><strong>Completed / Failed / Stopped</strong> — terminal. Read the answer. Same id cannot start new work; send a new command.</li>
         </ul>
+        <p class="hint">
+          Copy <code>web/</code> to the Orange Pi <code>/noca/</code>. The page calls
+          <code>http://bdastrup-mini.lan:8788</code>. Stay on the LAN. Do not reboot the mini PC.
+        </p>
       </details>
     </main>
     <script src="./config.js"></script>

@@ -6,7 +6,7 @@ This kit treats the Ubuntu Server mini PC as the **operator host**. The desktop 
 You (Cursor / Grok Build, or Cursor locally on Windows)
         │  outbound HTTPS worker, and/or SSH on the LAN
         ▼
- mini PC  (Ubuntu Server, headless)   192.168.254.163
+ mini PC  (Ubuntu Server, headless)   bdastrup-mini.lan
    ├── cursor-agent worker   My Machines name: noca-mini
    ├── noca CLI + OpenShell gateway + Docker sandboxes
    └── Multipass VM          Ubuntu 24.04 + Xfce desktop
@@ -15,7 +15,7 @@ You (Cursor / Grok Build, or Cursor locally on Windows)
 
 Orange Pi 4 Pro  http://192.168.254.4/noca/   (static copy of web/)
         │  must not hold NVIDIA_API_KEY
-        ▼  browser → http://192.168.254.163:8788  (cannot see 10.97.0.162)
+        ▼  browser → http://bdastrup-mini.lan:8788  (cannot see 10.97.0.162)
  mini PC noca-console  (console-api/noca_console.py)
 ```
 

@@ -144,7 +144,7 @@ git pull
 ./scripts/08-console-api.sh
 ```
 
-That binds `http://192.168.254.163:8788` (LAN only). Copy `web/` onto the Orange Pi so nginx serves `http://192.168.254.4/noca/`. `web/config.js` already points at the mini PC. Do not copy `nvidia.env` or this whole repo onto the Pi.
+That binds `http://bdastrup-mini.lan:8788` (LAN only). Copy `web/` onto the Orange Pi so nginx serves `http://192.168.254.4/noca/`. `web/config.js` already points at the mini PC hostname. Do not copy `nvidia.env` or this whole repo onto the Pi.
 
 ## Cleanup (optional)
 

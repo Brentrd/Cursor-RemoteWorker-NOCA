@@ -14,7 +14,7 @@ Ubuntu 24.04 or 26.04 on the Pi does not matter for static files.
 `config.js` points the browser at the mini PC API:
 
 ```js
-apiBase: "http://192.168.254.163:8788"
+apiBase: "http://bdastrup-mini.lan:8788"
 ```
 
 That API is **not** this folder. It runs on `bdastrup-mini` (`console-api/noca_console.py`). The Pi cannot reach the Multipass VM itself.

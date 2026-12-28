@@ -4,40 +4,27 @@
   const token = cfg.token || "";
   const POLL_MS = 3000;
   const SHOT_MS = 6000;
+  const OPEN = new Set(["starting", "running", "needs_you", "paused", "interrupted"]);
 
   const $ = (id) => document.getElementById(id);
   const queryEl = $("query");
   const healthEl = $("health");
-  const statusLine = $("status-line");
-  const jobIdEl = $("job-id");
   const resultEl = $("result");
   const resultEmpty = $("result-empty");
-  const approvals = $("approvals");
-  const approvalList = $("approval-list");
   const shotImg = $("shot-img");
   const shotError = $("shot-error");
   const watchEl = $("watch");
-  const recentEl = $("recent");
+  const askFirstEl = $("ask-first");
+  const openList = $("open-list");
+  const openEmpty = $("open-empty");
+  const recentList = $("recent-list");
   const recentEmpty = $("recent-empty");
+  const boardMeta = $("board-meta");
 
   let currentId = "";
-  let pollTimer = null;
+  let boardTimer = null;
   let shotTimer = null;
-  const recent = loadRecent();
-
-  function loadRecent() {
-    try {
-      const raw = localStorage.getItem("noca-recent");
-      const parsed = JSON.parse(raw || "[]");
-      return Array.isArray(parsed) ? parsed.slice(0, 12) : [];
-    } catch {
-      return [];
-    }
-  }
-
-  function saveRecent() {
-    localStorage.setItem("noca-recent", JSON.stringify(recent.slice(0, 12)));
-  }
+  let sending = false;
 
   function headers(json) {
     const h = {};
@@ -64,37 +51,12 @@
     return data;
   }
 
-  function setBusy(busy) {
-    $("start").disabled = busy;
-    $("stop").disabled = !currentId;
-    queryEl.readOnly = busy;
-  }
-
-  function stopPoll() {
-    if (pollTimer) {
-      clearTimeout(pollTimer);
-      pollTimer = null;
-    }
-  }
-
-  function stopShotLoop() {
-    if (shotTimer) {
-      clearTimeout(shotTimer);
-      shotTimer = null;
-    }
-  }
-
-  async function ping() {
-    try {
-      const data = await api("/api/health");
-      healthEl.textContent = data.noca
-        ? "Operator reachable · " + (data.target || "vm")
-        : "API up, noca CLI missing";
-      healthEl.className = "health " + (data.ok && data.noca ? "ok" : "bad");
-    } catch (err) {
-      healthEl.textContent = "Cannot reach mini PC API (" + err.message + ")";
-      healthEl.className = "health bad";
-    }
+  function post(path, body) {
+    return api(path, {
+      method: "POST",
+      headers: headers(true),
+      body: JSON.stringify(body || {}),
+    });
   }
 
   function showAnswer(text) {
@@ -110,109 +72,163 @@
     resultEl.textContent = trimmed;
   }
 
-  function showApprovals(pending) {
-    if (!pending || !pending.length) {
-      approvals.hidden = true;
-      approvalList.innerHTML = "";
-      return;
+  function approvalSummary(req) {
+    if (!req) return "Needs a decision";
+    const bits = [];
+    if (req.question) bits.push(req.question);
+    const first = Array.isArray(req.approvals) ? req.approvals[0] : null;
+    if (first && typeof first === "object") {
+      const name = first.name || first.tool || first.function || first.kind;
+      const args = first.args || first.arguments || first;
+      bits.push((name ? name + " " : "") + JSON.stringify(args).slice(0, 180));
+    } else if (typeof first === "string") {
+      bits.push(first);
     }
-    approvals.hidden = false;
-    approvalList.innerHTML = "";
+    return bits.join(" — ") || "Approve tool calls";
+  }
+
+  function el(tag, cls, text) {
+    const node = document.createElement(tag);
+    if (cls) node.className = cls;
+    if (text != null) node.textContent = text;
+    return node;
+  }
+
+  function actionBtn(label, cls, fn) {
+    const btn = el("button", cls || "ghost", label);
+    btn.type = "button";
+    btn.addEventListener("click", fn);
+    return btn;
+  }
+
+  function renderTask(task, opts) {
+    const card = el("article", "task phase-" + (task.phase || "unknown"));
+    const head = el("div", "task-head");
+    const badge = el("span", "badge", task.label || task.phase || "unknown");
+    const id = el("strong", "task-id", task.task_id || "");
+    head.appendChild(badge);
+    head.appendChild(id);
+    if (task.used_requests != null) {
+      head.appendChild(el("span", "hint", task.used_requests + " model calls"));
+    }
+    card.appendChild(head);
+    if (task.query) card.appendChild(el("p", "task-query", task.query));
+    if (task.error) card.appendChild(el("p", "error", String(task.error)));
+
+    const pending = task.pending || [];
     pending.forEach((req) => {
       if (!req || !req.id) return;
-      const wrap = document.createElement("div");
-      wrap.className = "row";
-      const p = document.createElement("p");
-      p.textContent = req.question || "Approve tool calls";
-      const btn = document.createElement("button");
-      btn.type = "button";
-      btn.textContent = "Approve";
-      btn.addEventListener("click", () => respond(req.id, "approve"));
-      wrap.appendChild(p);
-      wrap.appendChild(btn);
-      approvalList.appendChild(wrap);
+      const box = el("div", "pending");
+      box.appendChild(el("p", "", approvalSummary(req)));
+      const row = el("div", "row");
+      const hasTools = Array.isArray(req.approvals) && req.approvals.length;
+      if (hasTools || !req.question) {
+        row.appendChild(actionBtn("Approve", "", () => respond(task.task_id, req.id, "approve")));
+        row.appendChild(actionBtn("Deny", "ghost", () => respond(task.task_id, req.id, "deny")));
+      }
+      if (req.question && !hasTools) {
+        const input = document.createElement("input");
+        input.type = "text";
+        input.placeholder = "Reply to the agent";
+        input.setAttribute("aria-label", "Reply");
+        row.appendChild(input);
+        row.appendChild(
+          actionBtn("Reply", "", () => respond(task.task_id, req.id, "", input.value.trim()))
+        );
+      }
+      box.appendChild(row);
+      card.appendChild(box);
     });
+
+    const actions = task.actions || [];
+    const row = el("div", "row");
+    if (actions.includes("pause")) {
+      row.appendChild(actionBtn("Pause", "ghost", () => control(task.task_id, "pause")));
+    }
+    if (actions.includes("resume")) {
+      row.appendChild(actionBtn("Resume", "", () => control(task.task_id, "resume")));
+    }
+    if (actions.includes("stop")) {
+      row.appendChild(actionBtn("Cancel", "ghost danger", () => control(task.task_id, "stop")));
+    }
+    if (opts && opts.finished) {
+      row.appendChild(
+        actionBtn("Show answer", "ghost", async () => {
+          currentId = task.task_id;
+          await loadAnswer(task.task_id, task.answer);
+        })
+      );
+    }
+    if (row.childNodes.length) card.appendChild(row);
+    return card;
   }
 
-  function remember(id, query, status, answer) {
-    const row = {
-      id,
-      query: (query || "").slice(0, 160),
-      status: status || "",
-      answer: (answer || "").slice(0, 240),
-      at: Date.now(),
-    };
-    const idx = recent.findIndex((item) => item.id === id);
-    if (idx >= 0) recent.splice(idx, 1);
-    recent.unshift(row);
-    saveRecent();
-    renderRecent();
-  }
-
-  function renderRecent() {
-    recentEl.innerHTML = "";
-    if (!recent.length) {
+  function renderBoard(payload) {
+    const open = payload.open || (payload.tasks || []).filter((t) => OPEN.has(t.phase));
+    const finished = (payload.tasks || []).filter((t) => !OPEN.has(t.phase)).slice(0, 10);
+    boardMeta.textContent = open.length
+      ? open.length + " open on the sandbox"
+      : "Idle";
+    openList.innerHTML = "";
+    if (!open.length) {
+      openEmpty.hidden = false;
+    } else {
+      openEmpty.hidden = true;
+      open.forEach((task) => openList.appendChild(renderTask(task, {})));
+    }
+    recentList.innerHTML = "";
+    if (!finished.length) {
       recentEmpty.hidden = false;
+    } else {
+      recentEmpty.hidden = true;
+      finished.forEach((task) => recentList.appendChild(renderTask(task, { finished: true })));
+    }
+    const selected = open.find((t) => t.task_id === currentId) || open[0];
+    if (selected && selected.answer) showAnswer(selected.answer);
+    if (selected) currentId = selected.task_id;
+    $("start").disabled = sending || open.length > 0;
+  }
+
+  async function refreshBoard() {
+    try {
+      const data = await api("/api/tasks");
+      renderBoard(data);
+    } catch (err) {
+      boardMeta.textContent = err.message;
+    }
+  }
+
+  function loopBoard() {
+    if (boardTimer) clearTimeout(boardTimer);
+    boardTimer = setTimeout(async () => {
+      await refreshBoard();
+      loopBoard();
+    }, POLL_MS);
+  }
+
+  async function ping() {
+    try {
+      const data = await api("/api/health");
+      healthEl.textContent = data.noca
+        ? "bdastrup-mini.lan · " + (data.target || "vm")
+        : "API up, noca CLI missing";
+      healthEl.className = "health " + (data.ok && data.noca ? "ok" : "bad");
+    } catch (err) {
+      healthEl.textContent = "Cannot reach bdastrup-mini.lan (" + err.message + ")";
+      healthEl.className = "health bad";
+    }
+  }
+
+  async function loadAnswer(id, known) {
+    if (known) {
+      showAnswer(known);
       return;
     }
-    recentEmpty.hidden = true;
-    recent.forEach((item) => {
-      const li = document.createElement("li");
-      const btn = document.createElement("button");
-      btn.type = "button";
-      btn.className = "ghost recent-item";
-      const title = document.createElement("strong");
-      title.textContent = item.id;
-      const q = document.createElement("span");
-      q.textContent = item.query || item.status || "";
-      btn.appendChild(title);
-      btn.appendChild(q);
-      btn.addEventListener("click", () => {
-        currentId = item.id;
-        jobIdEl.hidden = false;
-        jobIdEl.textContent = "Job " + item.id;
-        if (item.query) queryEl.value = item.query;
-        showAnswer(item.answer || "");
-        statusLine.textContent = item.status || "Loading…";
-        statusLine.className = "status";
-        setBusy(false);
-        pollOnce();
-      });
-      li.appendChild(btn);
-      recentEl.appendChild(li);
-    });
-  }
-
-  function applySnapshot(snap) {
-    const compact = snap.compact || {};
-    const status = compact.status || compact.state || (snap.done ? "done" : "running");
-    const calls = compact.used_requests != null ? compact.used_requests + " model calls" : null;
-    statusLine.textContent = [status, calls].filter(Boolean).join(" · ");
-    statusLine.className = "status";
-    jobIdEl.hidden = false;
-    jobIdEl.textContent = "Job " + (snap.task_id || currentId);
-    showApprovals(compact.pending);
-    if (snap.answer) showAnswer(snap.answer);
-    remember(snap.task_id || currentId, compact.query || queryEl.value, status, snap.answer || "");
-    return Boolean(snap.done);
-  }
-
-  async function pollOnce() {
-    if (!currentId) return;
     try {
-      const snap = await api("/api/tasks/" + encodeURIComponent(currentId));
-      const done = applySnapshot(snap);
-      if (done) {
-        stopPoll();
-        setBusy(false);
-        if (watchEl.checked) screenshot();
-        return;
-      }
-      pollTimer = setTimeout(pollOnce, POLL_MS);
+      const snap = await api("/api/tasks/" + encodeURIComponent(id));
+      showAnswer(snap.answer || (snap.compact && snap.compact.answer) || "");
     } catch (err) {
-      statusLine.textContent = err.message;
-      statusLine.className = "status";
-      pollTimer = setTimeout(pollOnce, POLL_MS * 2);
+      showAnswer(err.message);
     }
   }
 
@@ -220,69 +236,53 @@
     if ($("start").disabled) return;
     const query = queryEl.value.trim();
     if (!query) {
-      statusLine.textContent = "Type a command first.";
-      statusLine.className = "status";
+      boardMeta.textContent = "Type a command first.";
       queryEl.focus();
       return;
     }
-    stopPoll();
+    sending = true;
+    $("start").disabled = true;
     showAnswer("");
     resultEmpty.hidden = false;
     resultEmpty.textContent = "Working on the VM desktop…";
-    setBusy(true);
     try {
-      const data = await api("/api/tasks", {
-        method: "POST",
-        headers: headers(true),
-        body: JSON.stringify({ query, approve_tools: true }),
+      const data = await post("/api/tasks", {
+        query,
+        approve_tools: !askFirstEl.checked,
       });
       currentId = data.task_id;
-      statusLine.textContent = data.ok ? "Sent. Waiting for the agent…" : data.stderr || "Start failed";
-      statusLine.className = "status";
-      jobIdEl.hidden = false;
-      jobIdEl.textContent = "Job " + currentId;
-      remember(currentId, query, data.ok ? "running" : "failed", "");
       if (!data.ok) {
-        setBusy(false);
-        return;
+        resultEmpty.textContent = data.stderr || "Start failed";
       }
-      $("stop").disabled = false;
       if (watchEl.checked) screenshotLoop();
-      pollOnce();
+      await refreshBoard();
     } catch (err) {
-      statusLine.textContent = err.message;
-      statusLine.className = "status";
-      setBusy(false);
+      resultEmpty.textContent = err.message;
+    } finally {
+      sending = false;
+      $("start").disabled = false;
     }
   }
 
-  async function stop() {
-    if (!currentId) return;
+  async function control(taskId, action) {
     try {
-      await api("/api/tasks/" + encodeURIComponent(currentId) + "/stop", {
-        method: "POST",
-        headers: headers(true),
-        body: "{}",
-      });
-      await pollOnce();
-      stopPoll();
-      setBusy(false);
+      await post("/api/tasks/" + encodeURIComponent(taskId) + "/" + action, {});
+      if (action === "stop") currentId = taskId;
+      await refreshBoard();
     } catch (err) {
-      statusLine.textContent = err.message;
+      boardMeta.textContent = err.message;
     }
   }
 
-  async function respond(requestId, decision) {
-    if (!currentId) return;
+  async function respond(taskId, requestId, decision, message) {
     try {
-      await api("/api/tasks/" + encodeURIComponent(currentId) + "/respond", {
-        method: "POST",
-        headers: headers(true),
-        body: JSON.stringify({ request_id: requestId, decision }),
-      });
-      pollOnce();
+      const body = { request_id: requestId };
+      if (message) body.message = message;
+      else body.decision = decision;
+      await post("/api/tasks/" + encodeURIComponent(taskId) + "/respond", body);
+      await refreshBoard();
     } catch (err) {
-      statusLine.textContent = err.message;
+      boardMeta.textContent = err.message;
     }
   }
 
@@ -306,6 +306,13 @@
     }
   }
 
+  function stopShotLoop() {
+    if (shotTimer) {
+      clearInterval(shotTimer);
+      shotTimer = null;
+    }
+  }
+
   function screenshotLoop() {
     stopShotLoop();
     screenshot();
@@ -319,7 +326,6 @@
   }
 
   $("start").addEventListener("click", start);
-  $("stop").addEventListener("click", stop);
   $("shot").addEventListener("click", screenshot);
   watchEl.addEventListener("change", () => {
     if (watchEl.checked) screenshotLoop();
@@ -332,7 +338,7 @@
     }
   });
 
-  renderRecent();
   ping();
+  refreshBoard().then(loopBoard);
   setInterval(ping, 20000);
 })();

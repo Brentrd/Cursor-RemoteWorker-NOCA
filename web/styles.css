@@ -280,6 +280,92 @@ code {
   font-size: 0.85em;
 }
 
+.task-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+}
+
+.task {
+  background: #0f0d0b;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 0.75rem 0.85rem;
+}
+
+.task-head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem 0.7rem;
+  align-items: center;
+}
+
+.task-id {
+  font-family: var(--mono);
+  font-size: 0.82rem;
+}
+
+.task-query {
+  margin: 0.45rem 0 0;
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+
+.badge {
+  display: inline-block;
+  border-radius: 999px;
+  padding: 0.12rem 0.55rem;
+  font-size: 0.72rem;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  background: var(--line);
+  color: var(--ink);
+}
+
+.phase-running .badge,
+.phase-starting .badge {
+  background: #3f2e14;
+  color: var(--accent);
+}
+
+.phase-needs_you .badge {
+  background: #4c1d13;
+  color: #fb7185;
+}
+
+.phase-paused .badge,
+.phase-interrupted .badge {
+  background: #1e293b;
+  color: #93c5fd;
+}
+
+.phase-completed .badge {
+  background: #1a2e12;
+  color: var(--ok);
+}
+
+.phase-failed .badge,
+.phase-stopped .badge {
+  background: #3f1d24;
+  color: #fda4af;
+}
+
+.pending {
+  margin-top: 0.55rem;
+  padding-top: 0.45rem;
+  border-top: 1px dashed var(--line);
+}
+
+.pending p {
+  margin: 0 0 0.35rem;
+  font-size: 0.9rem;
+}
+
+button.danger {
+  border-color: #7f1d1d;
+  color: #fda4af;
+}
+
 @media (max-width: 640px) {
   .top {
     flex-direction: column;

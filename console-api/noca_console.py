@@ -139,7 +139,10 @@ def cors_origin(handler: BaseHTTPRequestHandler) -> str:
         if any(addr in net for net in LAN_NETS):
             return origin
     except ValueError:
-        if host.endswith(".lan") or host.endswith(".local") or host in ("bdastrup-mini",):
+        if host.endswith(".lan") or host.endswith(".local") or host in (
+            "bdastrup-mini",
+            "bdastrup-mini.lan",
+        ):
             return origin
     return origin if origin.startswith("http://192.168.254.") else ""
 
@@ -332,6 +335,17 @@ DONE_STATES = {
     "canceled",
 }
 SETTLED_REQ = {"resolved", "approved", "denied", "completed", "done", "closed"}
+OPEN_PHASES = {"starting", "running", "needs_you", "paused", "interrupted"}
+PHASE_LABELS = {
+    "starting": "Starting",
+    "running": "Running",
+    "needs_you": "Waiting for you",
+    "paused": "Paused",
+    "interrupted": "Interrupted",
+    "completed": "Completed",
+    "failed": "Failed",
+    "stopped": "Stopped",
+}
 
 
 def extract_answer(data) -> str:
@@ -360,9 +374,51 @@ def extract_answer(data) -> str:
     return ""
 
 
+def phase_of(status, state=None) -> str:
+    runtime = str(status or "").lower()
+    cli = str(state or "").lower()
+    if runtime == "planning" or cli == "starting":
+        return "starting"
+    if runtime == "awaiting_input" or cli == "awaiting_feedback":
+        return "needs_you"
+    if runtime == "paused" or cli == "paused":
+        return "paused"
+    if runtime == "interrupted" or cli == "interrupted":
+        return "interrupted"
+    if runtime == "succeeded" or cli == "completed":
+        return "completed"
+    if runtime == "failed" or cli == "failed":
+        return "failed"
+    if runtime == "stopped" or cli == "stopped":
+        return "stopped"
+    if runtime in ("running", "pausing") or cli == "running":
+        return "running"
+    if cli in DONE_STATES or runtime in DONE_STATES:
+        if cli in ("cancelled", "canceled") or runtime in ("cancelled", "canceled"):
+            return "stopped"
+        if cli in ("failed", "error") or runtime in ("failed", "error"):
+            return "failed"
+        return "completed"
+    return cli or runtime or "unknown"
+
+
+def actions_for(phase: str, pending: list | None = None) -> list[str]:
+    pending = pending or []
+    if phase in ("starting", "running"):
+        return ["pause", "stop"]
+    if phase == "needs_you":
+        acts = ["stop"]
+        if pending:
+            acts = ["approve", "deny"] + acts
+        return acts
+    if phase in ("paused", "interrupted"):
+        return ["resume", "stop"]
+    return []
+
+
 def is_done(compact: dict) -> bool:
-    status = str(compact.get("status") or compact.get("state") or "").lower()
-    return status in DONE_STATES
+    phase = compact.get("phase") or phase_of(compact.get("status"), compact.get("state"))
+    return phase in ("completed", "failed", "stopped")
 
 
 def compact_status(data) -> dict:
@@ -382,24 +438,95 @@ def compact_status(data) -> dict:
             {
                 "id": req.get("id") or req.get("request_id") or payload.get("request_id"),
                 "status": req.get("status"),
-                "kind": req.get("kind"),
-                "question": payload.get("question"),
-                "approvals": payload.get("approvals") or [],
+                "kind": req.get("kind") or payload.get("kind") or payload.get("type"),
+                "question": payload.get("question") or payload.get("prompt") or payload.get("message"),
+                "approvals": payload.get("approvals") or payload.get("tools") or [],
             }
         )
     conclusion = final.get("conclusion") if final else None
     answer = extract_answer(final) or (conclusion if isinstance(conclusion, str) else "")
+    status = data.get("status")
+    state = data.get("state")
+    phase = phase_of(status, state)
+    if pending and phase in ("running", "starting", "unknown"):
+        phase = "needs_you"
     return {
-        "task_id": data.get("task_id"),
-        "status": data.get("status"),
-        "state": data.get("state"),
+        "task_id": data.get("task_id") or data.get("id"),
+        "status": status,
+        "state": state,
+        "phase": phase,
+        "label": PHASE_LABELS.get(phase, phase.replace("_", " ").title()),
         "used_requests": data.get("used_requests"),
         "query": data.get("query") or data.get("original_query"),
         "conclusion": conclusion,
         "answer": answer or None,
         "pending": pending,
+        "actions": actions_for(phase, pending),
+        "error": data.get("error") or data.get("message") if phase == "failed" else None,
         "plan": data.get("plan"),
     }
+
+
+def list_items(data) -> list:
+    if isinstance(data, list):
+        return [item for item in data if isinstance(item, (dict, str))]
+    if not isinstance(data, dict):
+        return []
+    for key in ("tasks", "items", "runs", "data"):
+        val = data.get(key)
+        if isinstance(val, list):
+            return val
+    if data.get("task_id") or data.get("id"):
+        return [data]
+    return []
+
+
+def compact_list_item(item) -> dict | None:
+    if isinstance(item, str):
+        if not TASK_ID_RE.match(item):
+            return None
+        return {
+            "task_id": item,
+            "phase": "unknown",
+            "label": "Unknown",
+            "status": None,
+            "state": None,
+            "query": None,
+            "pending": [],
+            "actions": [],
+        }
+    if not isinstance(item, dict):
+        return None
+    task_id = str(item.get("task_id") or item.get("id") or item.get("name") or "").strip()
+    if not TASK_ID_RE.match(task_id):
+        return None
+    compact = compact_status(item)
+    compact["task_id"] = task_id
+    return compact
+
+
+def enrich_open_tasks(items: list[dict], limit: int = 8) -> list[dict]:
+    open_ids = [row["task_id"] for row in items if row.get("phase") in OPEN_PHASES or row.get("phase") in ("unknown", "")]
+    if not open_ids:
+        # List payload often omits status; snapshot the newest few.
+        open_ids = [row["task_id"] for row in items[:limit]]
+    seen = 0
+    by_id = {row["task_id"]: row for row in items}
+    for task_id in open_ids:
+        if seen >= limit:
+            break
+        snap = task_snapshot(task_id)
+        seen += 1
+        compact = snap.get("compact") if isinstance(snap.get("compact"), dict) else {}
+        if not compact or (compact.get("raw") is not None and len(compact) == 1):
+            continue
+        compact["task_id"] = task_id
+        compact["answer"] = snap.get("answer") or compact.get("answer")
+        by_id[task_id] = compact
+    # Preserve list order, open first.
+    merged = list(by_id.values())
+    merged.sort(key=lambda row: (0 if row.get("phase") in OPEN_PHASES else 1, str(row.get("task_id") or "")))
+    return merged
 
 
 def task_snapshot(task_id: str) -> dict:
@@ -507,7 +634,26 @@ class Handler(BaseHTTPRequestHandler):
             code, data, out, err = noca_json(["task", "list", SANDBOX, "--output", "json"])
             if data is None:
                 code, data, out, err = noca_json(["task", "list", SANDBOX])
-            self.send_json(200 if code == 0 else 502, {"ok": code == 0, "tasks": data, "stderr": err[-2000:]})
+            items = [row for row in (compact_list_item(item) for item in list_items(data)) if row]
+            if not items and isinstance(out, str):
+                for line in out.splitlines():
+                    row = compact_list_item(line.strip())
+                    if row:
+                        items.append(row)
+            try:
+                items = enrich_open_tasks(items)
+            except subprocess.TimeoutExpired:
+                pass
+            open_tasks = [row for row in items if row.get("phase") in OPEN_PHASES]
+            self.send_json(
+                200 if code == 0 else 502,
+                {
+                    "ok": code == 0,
+                    "open": open_tasks,
+                    "tasks": items,
+                    "stderr": err[-2000:] if code != 0 else None,
+                },
+            )
             return
         if path == "/api/screenshot":
             blob, ctype = fetch_screenshot()
@@ -581,7 +727,7 @@ class Handler(BaseHTTPRequestHandler):
                 {"ok": code == 0, "task_id": task_id, "stdout": out[-4000:], "stderr": err[-2000:]},
             )
             return
-        m = re.fullmatch(r"/api/tasks/([^/]+)/(stop|resume|respond)", path)
+        m = re.fullmatch(r"/api/tasks/([^/]+)/(stop|resume|respond|pause)", path)
         if not m:
             self.send_json(404, {"error": "not found"})
             return
@@ -591,30 +737,26 @@ class Handler(BaseHTTPRequestHandler):
             return
         if action == "stop":
             code, out, err = run_noca(["task", "stop", SANDBOX, "--task-id", task_id])
+        elif action == "pause":
+            code, out, err = run_noca(["task", "pause", SANDBOX, "--task-id", task_id])
         elif action == "resume":
             code, out, err = run_noca(["task", "start", SANDBOX, "--task-id", task_id])
         else:
             request_id = str(body.get("request_id") or "").strip()
-            decision = str(body.get("decision") or "approve").strip()
+            decision = str(body.get("decision") or "").strip()
+            message = str(body.get("message") or "").strip()
             if not request_id:
                 self.send_json(400, {"error": "request_id required"})
                 return
-            if decision not in ("approve", "deny"):
-                self.send_json(400, {"error": "decision must be approve or deny"})
+            args = ["task", "respond", SANDBOX, "--task-id", task_id, "--request-id", request_id]
+            if message:
+                args.extend(["--message", message])
+            elif decision in ("approve", "deny"):
+                args.extend(["--decision", decision])
+            else:
+                self.send_json(400, {"error": "decision must be approve or deny, or send message"})
                 return
-            code, out, err = run_noca(
-                [
-                    "task",
-                    "respond",
-                    SANDBOX,
-                    "--task-id",
-                    task_id,
-                    "--request-id",
-                    request_id,
-                    "--decision",
-                    decision,
-                ]
-            )
+            code, out, err = run_noca(args)
             if code == 0:
                 r2, o2, e2 = run_noca(["task", "start", SANDBOX, "--task-id", task_id])
                 out += "\n" + o2

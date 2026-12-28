@@ -39,6 +39,6 @@ sleep 1
 systemctl --user --no-pager --full status noca-console.service || true
 
 echo
-echo "API: http://192.168.254.163:8788/api/health"
+echo "API: http://bdastrup-mini.lan:8788/api/health"
 echo "Copy web/ onto the Orange Pi as /var/www/html/noca/  (see web/README.md)"
 echo "Optional token: set Environment=NOCA_CONSOLE_TOKEN=… on the unit, then match web/config.js"

@@ -30,8 +30,8 @@ If the NVIDIA key leaks, rotate it at [build.nvidia.com/settings/api-keys](https
 ## Home network (2026-12-27)
 
 ```
-Windows 11 PC          Orange Pi 4 Pro         bdastrup-mini
-(Cursor locally,        nginx /noca/            192.168.254.163
+Windows 11 PC          Orange Pi 4 Pro         bdastrup-mini.lan
+(Cursor locally,        nginx /noca/            
  Orange Pi site repo)    192.168.254.4           enp2s0
         │                      │                        │
         └──────────────────────┴── LAN 192.168.254.0/24─┘
@@ -44,7 +44,7 @@ Windows 11 PC          Orange Pi 4 Pro         bdastrup-mini
                                               noVNC via SSH tunnel 127.0.0.1:33609
 ```
 
-The Orange Pi **cannot** reach `10.97.0.162` or `127.0.0.1:33609`. Those exist only on the mini PC. The page in `web/` calls **`http://192.168.254.163:8788`**, which runs `noca` and optionally fetches a screenshot from the VM.
+The Orange Pi **cannot** reach `10.97.0.162` or `127.0.0.1:33609`. Those exist only on the mini PC. The page in `web/` calls **`http://bdastrup-mini.lan:8788`**, which runs `noca` and optionally fetches a screenshot from the VM.
 
 Do not port-forward NOCA, VNC, or the NVIDIA key to the internet.
 
@@ -65,25 +65,38 @@ Optional shared token: add `Environment=NOCA_CONSOLE_TOKEN=…` to `~/.config/sy
 1. Copy `web/*` to `/var/www/html/noca/` (or your existing publish folder so the URL is `/noca/`).
 2. Include `deploy/nginx-noca.conf` (or the `location /noca/` block) and `nginx -s reload`.
 3. Open `http://192.168.254.4/noca/` (one slash after the host; trailing slash after `noca`).
-4. If the mini PC LAN IP changed, edit `config.js` `apiBase`.
+4. If the mini PC hostname changed, edit `config.js` `apiBase`.
 
 `config.js` already has:
 
 ```js
-apiBase: "http://192.168.254.163:8788"
+apiBase: "http://bdastrup-mini.lan:8788"
 ```
 
 ## Names the dashboard uses
 
 | | Value |
 | --- | --- |
-| API | `http://192.168.254.163:8788` |
+| API | `http://bdastrup-mini.lan:8788` |
 | Sandbox | `home-native` |
 | CLI on PATH | `$HOME/.local/bin/noca` |
 | Docker | `DOCKER_HOST=unix:///var/run/docker.sock` |
 | Models | `nvidia/nemotron-3.5-super-vl-120b-a12b` (stay on NVIDIA while learning) |
 
-Each new experiment needs a **new** `--task-id`. Reusing an id with `--query` fails. The page mints `job-YYYYMMDD-HHMMSS` for you. Type English in the command box, press **Send** (or Ctrl+Enter). Status polls until an **Answer** appears. Optional: **Watch while it works** for desktop stills.
+Each new experiment needs a **new** `--task-id`. Reusing an id with `--query` fails. The page mints `job-YYYYMMDD-HHMMSS` for you. Type English, press **Send** (or Ctrl+Enter). **Live tasks** polls `bdastrup-mini.lan` for open jobs.
+
+| Status on the page | NOCA runtime / CLI | Actions |
+| --- | --- | --- |
+| Starting | `planning` / `starting` | Pause, Cancel |
+| Running | `running` (also `pausing`) | Pause, Cancel |
+| Waiting for you | `awaiting_input` / `awaiting_feedback` | Approve, Deny, Reply, Cancel |
+| Paused | `paused` | Resume, Cancel |
+| Interrupted | `interrupted` | Resume, Cancel |
+| Completed | `succeeded` / `completed` | Show answer |
+| Failed | `failed` | Show answer |
+| Stopped | `stopped` | Show answer |
+
+Check **Ask before each click** if you want Approve/Deny instead of `--approve-tools`. One active autonomous task per sandbox.
 
 ## API routes (LAN)
 
