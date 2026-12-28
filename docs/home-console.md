@@ -83,7 +83,7 @@ apiBase: "http://192.168.254.163:8788"
 | Docker | `DOCKER_HOST=unix:///var/run/docker.sock` |
 | Models | `nvidia/nemotron-3.5-super-vl-120b-a12b` (stay on NVIDIA while learning) |
 
-Each new experiment needs a **new** `--task-id`. Reusing an id with `--query` fails. The page stamps `job-YYYYMMDD-HHMMSS`.
+Each new experiment needs a **new** `--task-id`. Reusing an id with `--query` fails. The page mints `job-YYYYMMDD-HHMMSS` for you. Type English in the command box, press **Send** (or Ctrl+Enter). Status polls until an **Answer** appears. Optional: **Watch while it works** for desktop stills.
 
 ## API routes (LAN)
 

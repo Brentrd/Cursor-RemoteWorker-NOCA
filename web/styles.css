@@ -64,6 +64,92 @@ h2 {
   font-size: 1.05rem;
 }
 
+.command label {
+  margin-top: 0;
+}
+
+.command textarea {
+  min-height: 6.5rem;
+  font-size: 1rem;
+  line-height: 1.45;
+}
+
+.row.head {
+  justify-content: space-between;
+  align-items: center;
+  margin-top: 0;
+}
+
+.row.head h2 {
+  margin: 0;
+}
+
+.check.tight {
+  margin: 0;
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+
+.answer {
+  white-space: pre-wrap;
+  font-size: 1.05rem;
+  line-height: 1.5;
+  background: #0f0d0b;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 0.9rem 1rem;
+}
+
+.recent {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.recent li + li {
+  margin-top: 0.4rem;
+}
+
+button.recent-item {
+  width: 100%;
+  border-radius: 8px;
+  text-align: left;
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  padding: 0.55rem 0.7rem;
+  font-weight: 500;
+}
+
+button.recent-item strong {
+  font-family: var(--mono);
+  font-size: 0.78rem;
+}
+
+button.recent-item span {
+  color: var(--muted);
+  font-size: 0.85rem;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.notes ul {
+  margin: 0.5rem 0 0;
+  padding-left: 1.1rem;
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+
+.notes li + li {
+  margin-top: 0.4rem;
+}
+
+.notes summary {
+  cursor: pointer;
+  font-weight: 650;
+}
+
 .health {
   margin: 0;
   color: var(--muted);

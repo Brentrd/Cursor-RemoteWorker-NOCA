@@ -16,6 +16,7 @@ import subprocess
 import sys
 import urllib.error
 import urllib.request
+from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
@@ -308,6 +309,62 @@ def decode_screenshot_json(payload) -> bytes:
     raise RuntimeError("no PNG/JPEG in screenshot JSON")
 
 
+ANSWER_KEYS = (
+    "answer",
+    "conclusion",
+    "final_answer",
+    "result",
+    "output",
+    "summary",
+    "text",
+    "message",
+    "content",
+    "report",
+)
+DONE_STATES = {
+    "completed",
+    "succeeded",
+    "success",
+    "failed",
+    "error",
+    "stopped",
+    "cancelled",
+    "canceled",
+}
+SETTLED_REQ = {"resolved", "approved", "denied", "completed", "done", "closed"}
+
+
+def extract_answer(data) -> str:
+    if data is None:
+        return ""
+    if isinstance(data, str):
+        return data.strip()
+    if isinstance(data, list):
+        parts = [extract_answer(item) for item in data[:12]]
+        return "\n".join(part for part in parts if part)
+    if not isinstance(data, dict):
+        return ""
+    for nest_key in ("final", "result", "output", "data", "payload"):
+        nested = data.get(nest_key)
+        if isinstance(nested, dict):
+            for key in ANSWER_KEYS:
+                val = nested.get(key)
+                if isinstance(val, str) and val.strip():
+                    return val.strip()
+        elif isinstance(nested, str) and nested.strip() and nest_key in ("result", "output", "answer"):
+            return nested.strip()
+    for key in ANSWER_KEYS:
+        val = data.get(key)
+        if isinstance(val, str) and val.strip():
+            return val.strip()
+    return ""
+
+
+def is_done(compact: dict) -> bool:
+    status = str(compact.get("status") or compact.get("state") or "").lower()
+    return status in DONE_STATES
+
+
 def compact_status(data) -> dict:
     if not isinstance(data, dict):
         return {"raw": data}
@@ -316,6 +373,9 @@ def compact_status(data) -> dict:
     pending = []
     for req in requests:
         if not isinstance(req, dict):
+            continue
+        status = str(req.get("status") or "").lower()
+        if status in SETTLED_REQ:
             continue
         payload = req.get("payload") if isinstance(req.get("payload"), dict) else {}
         pending.append(
@@ -327,16 +387,43 @@ def compact_status(data) -> dict:
                 "approvals": payload.get("approvals") or [],
             }
         )
+    conclusion = final.get("conclusion") if final else None
+    answer = extract_answer(final) or (conclusion if isinstance(conclusion, str) else "")
     return {
         "task_id": data.get("task_id"),
         "status": data.get("status"),
         "state": data.get("state"),
         "used_requests": data.get("used_requests"),
         "query": data.get("query") or data.get("original_query"),
-        "conclusion": final.get("conclusion") if final else None,
+        "conclusion": conclusion,
+        "answer": answer or None,
         "pending": pending,
         "plan": data.get("plan"),
     }
+
+
+def task_snapshot(task_id: str) -> dict:
+    code, data, out, err = noca_json(["task", "status", SANDBOX, "--task-id", task_id])
+    compact = compact_status(data) if isinstance(data, dict) else {"raw": data}
+    answer = str(compact.get("answer") or compact.get("conclusion") or "")
+    done = is_done(compact) if isinstance(compact, dict) else False
+    if done:
+        rcode, rdata, rout, rerr = noca_json(["task", "result", SANDBOX, "--task-id", task_id])
+        extracted = extract_answer(rdata) or extract_answer(parse_json(rout))
+        if extracted:
+            answer = extracted
+        if rcode != 0 and not answer:
+            err = (err or "") + "\n" + (rerr or rout or "")
+    payload = {
+        "ok": code == 0,
+        "task_id": task_id,
+        "done": done,
+        "answer": answer or None,
+        "compact": compact,
+    }
+    if code != 0:
+        payload["stderr"] = (err or out)[-2000:]
+    return payload
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -440,12 +527,35 @@ class Handler(BaseHTTPRequestHandler):
             }[kind]
             code, data, out, err = noca_json(cmd)
             if kind == "status" and isinstance(data, dict):
-                payload = {"ok": code == 0, "compact": compact_status(data), "task": data}
+                compact = compact_status(data)
+                payload = {
+                    "ok": code == 0,
+                    "compact": compact,
+                    "task": data,
+                    "answer": compact.get("answer"),
+                    "done": is_done(compact),
+                }
+            elif kind == "result":
+                payload = {
+                    "ok": code == 0,
+                    "data": data,
+                    "answer": extract_answer(data) or extract_answer(parse_json(out)),
+                    "stdout": out[-4000:] if data is None else None,
+                }
             else:
                 payload = {"ok": code == 0, "data": data, "stdout": out[-4000:] if data is None else None}
             if code != 0:
                 payload["stderr"] = (err or out)[-2000:]
             self.send_json(200 if code == 0 else 502, payload)
+            return
+        m = re.fullmatch(r"/api/tasks/([^/]+)", path)
+        if m:
+            task_id = m.group(1)
+            if not TASK_ID_RE.match(task_id):
+                self.send_json(400, {"error": "bad task id"})
+                return
+            snap = task_snapshot(task_id)
+            self.send_json(200 if snap.get("ok") else 502, snap)
             return
         self.send_json(404, {"error": "not found"})
 
@@ -454,6 +564,8 @@ class Handler(BaseHTTPRequestHandler):
             task_id = str(body.get("task_id") or "").strip()
             query = str(body.get("query") or "").strip()
             approve = bool(body.get("approve_tools", True))
+            if not task_id:
+                task_id = datetime.now().strftime("job-%Y%m%d-%H%M%S")
             if not TASK_ID_RE.match(task_id):
                 self.send_json(400, {"error": "task_id must be letters, digits, dot, underscore, hyphen"})
                 return

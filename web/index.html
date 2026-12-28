@@ -3,48 +3,38 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>NOCA home console</title>
+    <title>NOCA command</title>
     <link rel="stylesheet" href="./styles.css" />
   </head>
   <body>
     <header class="top">
       <div>
         <p class="kicker">bdastrup-mini · home-native</p>
-        <h1>NOCA console</h1>
+        <h1>NOCA command</h1>
       </div>
       <p id="health" class="health">Checking operator…</p>
     </header>
 
     <main>
-      <section class="card">
-        <h2>Send a task</h2>
-        <p class="hint">
-          This talks to the mini PC. The agent works on the Multipass Ubuntu desktop, not this page.
-          Results come back as text. Screenshots are optional.
-        </p>
-        <label>
-          Task id
-          <input id="task-id" name="task_id" spellcheck="false" autocomplete="off" />
-        </label>
-        <label>
-          What should it do?
-          <textarea id="query" rows="6" placeholder="In Chromium open https://finance.yahoo.com/quote/NVDA exactly. Read last price, currency, daily change, and as-of time from the page text. Do not use screenshots. Do not sign in or trade."></textarea>
-        </label>
-        <label class="check">
-          <input id="approve-tools" type="checkbox" checked />
-          Pre-approve tools (do not pause for every click)
-        </label>
+      <section class="card command">
+        <label for="query">Command</label>
+        <textarea
+          id="query"
+          rows="4"
+          autofocus
+          placeholder="Open https://finance.yahoo.com/quote/NVDA and report last price, currency, daily change, and as-of time from the page text. Do not use screenshots. Do not sign in or trade."
+        ></textarea>
+        <p class="hint">English instructions for the VM desktop. Ctrl+Enter sends. The written answer appears below; a picture is optional.</p>
         <div class="row">
-          <button id="start" type="button">Start task</button>
-          <button id="stop" type="button" class="ghost">Stop</button>
-          <button id="refresh" type="button" class="ghost">Refresh status</button>
+          <button id="start" type="button">Send</button>
+          <button id="stop" type="button" class="ghost" disabled>Stop</button>
         </div>
       </section>
 
       <section class="card">
-        <h2>Status</h2>
-        <p id="status-line" class="status empty">No task yet.</p>
-        <pre id="status-json" class="mono" hidden></pre>
+        <h2>Working</h2>
+        <p id="status-line" class="status empty">Idle. Type a command and press Send.</p>
+        <p id="job-id" class="hint" hidden></p>
         <div id="approvals" hidden>
           <h3>Waiting for approval</h3>
           <div id="approval-list"></div>
@@ -52,26 +42,43 @@
       </section>
 
       <section class="card">
-        <h2>Result</h2>
-        <p id="result-empty" class="empty">When the task finishes, the written answer shows here — not a picture.</p>
-        <pre id="result" class="mono" hidden></pre>
+        <h2>Answer</h2>
+        <p id="result-empty" class="empty">When the agent finishes, the report shows here as text.</p>
+        <div id="result" class="answer" hidden></div>
       </section>
 
       <section class="card">
-        <h2>VM screenshot</h2>
-        <p class="hint">Still of the Multipass desktop. Live view is noVNC on the mini PC, not this site.</p>
+        <div class="row head">
+          <h2>Desktop</h2>
+          <label class="check tight">
+            <input id="watch" type="checkbox" />
+            Watch while it works
+          </label>
+        </div>
+        <p class="hint">Still of the Multipass Ubuntu desktop. Live view is noVNC on the mini PC, not this page.</p>
         <div class="row">
-          <button id="shot" type="button" class="ghost">Refresh screenshot</button>
+          <button id="shot" type="button" class="ghost">Show desktop</button>
         </div>
         <p id="shot-error" class="error" hidden></p>
         <img id="shot-img" alt="VM desktop" hidden />
       </section>
-    </main>
 
-    <footer>
-      Copy this <code>web/</code> folder to the Orange Pi as <code>/noca/</code>.
-      API stays on the mini PC at port 8788. Edit <code>config.js</code> if the IP changed.
-    </footer>
+      <section class="card">
+        <h2>Recent</h2>
+        <p id="recent-empty" class="empty">Jobs you send from this page show up here.</p>
+        <ul id="recent" class="recent"></ul>
+      </section>
+
+      <details class="card notes">
+        <summary>What you need to know</summary>
+        <ul>
+          <li>This page must be served from the Orange Pi at <code>/noca/</code>. It calls the mini PC at <code>192.168.254.163:8788</code> — copy <code>web/</code> from the kit repo after each UI change.</li>
+          <li>Type what you want done on the VM, not a Linux shell. Give a direct URL. Say “do not use screenshots” unless you actually want vision (NVIDIA vision is the path that 503s).</li>
+          <li>The answer is text. The desktop picture is a still, not a live stream. One command at a time is sanest.</li>
+          <li>Do not reboot the mini PC. Do not put the NVIDIA key on the Pi. Stay on the LAN.</li>
+        </ul>
+      </details>
+    </main>
     <script src="./config.js"></script>
     <script src="./app.js"></script>
   </body>
