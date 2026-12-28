@@ -3,16 +3,23 @@
 This kit treats the Ubuntu Server mini PC as the **operator host**. The desktop the agent clicks lives in a **Multipass VM** on that same box. Cursor talks to the mini PC through an outbound worker; nothing inbound is opened.
 
 ```
-You (Cursor / Grok Build)
-        │  outbound HTTPS from the mini PC
+You (Cursor / Grok Build, or Cursor locally on Windows)
+        │  outbound HTTPS worker, and/or SSH on the LAN
         ▼
- mini PC  (Ubuntu Server, headless)
+ mini PC  (Ubuntu Server, headless)   192.168.254.163
    ├── cursor-agent worker   My Machines name: noca-mini
    ├── noca CLI + OpenShell gateway + Docker sandboxes
    └── Multipass VM          Ubuntu 24.04 + Xfce desktop
          └── NOCA controllers on :8000 :8001 :8002
              (computer, browser, terminal)
+
+Orange Pi 4 Pro (optional LAN website)
+        │  must not hold NVIDIA_API_KEY
+        ▼  HTTP/SSH to the mini PC only — cannot see 10.97.0.162
+ mini PC helper (not in this repo yet)
 ```
+
+A home dashboard that sends tasks and shows results belongs in the **Orange Pi publish folder**, not this kit. See [home-console.md](home-console.md).
 
 NOCA never drives the Server TTY. `noca vm create` builds an isolated Ubuntu 24.04 desktop with X11, which is what NVIDIA documents for Linux.
 
