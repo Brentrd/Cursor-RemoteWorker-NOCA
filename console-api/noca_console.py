@@ -474,6 +474,22 @@ DONE_STATES = {
     "canceled",
 }
 SETTLED_REQ = {"resolved", "approved", "denied", "completed", "done", "closed"}
+RECOVERY_OPTIONS = [
+    {
+        "label": "Nothing happened — continue",
+        "message": (
+            "The last action did not take effect. Continue the plan. "
+            "Observe the current page first and do not repeat that action."
+        ),
+    },
+    {
+        "label": "Unsure — inspect then continue",
+        "message": (
+            "Unknown whether the last action took effect. Inspect the current page, "
+            "then continue. Do not repeat the last action."
+        ),
+    },
+]
 OPEN_PHASES = {"starting", "running", "needs_you", "paused", "interrupted"}
 PHASE_LABELS = {
     "starting": "Starting",
@@ -541,6 +557,66 @@ def phase_of(status, state=None) -> str:
     return cli or runtime or "unknown"
 
 
+def pending_options(req: dict, payload: dict) -> list[dict]:
+    for key in ("options", "choices", "actions"):
+        raw = payload.get(key)
+        if not isinstance(raw, list) or not raw:
+            continue
+        out = []
+        for item in raw:
+            if isinstance(item, str) and item.strip():
+                out.append({"label": item.strip(), "message": item.strip()})
+            elif isinstance(item, dict):
+                label = item.get("label") or item.get("title") or item.get("name")
+                message = item.get("message") or item.get("value") or item.get("answer") or label
+                decision = item.get("decision")
+                if label:
+                    out.append(
+                        {
+                            "label": str(label),
+                            "message": str(message or ""),
+                            "decision": decision,
+                        }
+                    )
+        if out:
+            return out
+    approvals = payload.get("approvals") or payload.get("tools") or []
+    if approvals:
+        return [
+            {"label": "Approve", "decision": "approve"},
+            {"label": "Deny", "decision": "deny"},
+        ]
+    kind = str(req.get("kind") or payload.get("kind") or "").lower()
+    rid = str(req.get("id") or payload.get("request_id") or "")
+    question = str(payload.get("question") or "")
+    if (
+        kind == "input"
+        or rid.startswith("recovery-")
+        or question.lower().startswith("recovery required")
+    ):
+        return [dict(item) for item in RECOVERY_OPTIONS]
+    return []
+
+
+def pending_title(req: dict, payload: dict, options: list[dict]) -> str:
+    if options and options[0].get("decision") in ("approve", "deny"):
+        first = (payload.get("approvals") or payload.get("tools") or [{}])[0]
+        if isinstance(first, dict):
+            tool = first.get("tool") or first.get("name") or first.get("function")
+            if tool:
+                return "Approve " + str(tool) + "?"
+        return "Approve or deny this action"
+    rid = str(req.get("id") or "")
+    if rid.startswith("recovery-") or str(payload.get("question") or "").lower().startswith(
+        "recovery required"
+    ):
+        reason = payload.get("reason") or "unresolved action"
+        return "Recovery: " + str(reason).replace("_", " ")
+    if payload.get("question"):
+        return "Waiting for a choice"
+    return "Waiting for you"
+
+
 def actions_for(phase: str, pending: list | None = None) -> list[str]:
     pending = pending or []
     if phase in ("starting", "running"):
@@ -573,13 +649,14 @@ def compact_status(data) -> dict:
         if status in SETTLED_REQ:
             continue
         payload = req.get("payload") if isinstance(req.get("payload"), dict) else {}
+        options = pending_options(req, payload)
         pending.append(
             {
                 "id": req.get("id") or req.get("request_id") or payload.get("request_id"),
                 "status": req.get("status"),
                 "kind": req.get("kind") or payload.get("kind") or payload.get("type"),
-                "question": payload.get("question") or payload.get("prompt") or payload.get("message"),
-                "approvals": payload.get("approvals") or payload.get("tools") or [],
+                "title": pending_title(req, payload, options),
+                "options": options,
             }
         )
     conclusion = final.get("conclusion") if final else None

@@ -22,6 +22,9 @@
   const boardMeta = $("board-meta");
 
   let currentId = "";
+  let expandedId = "";
+  let lastFp = "";
+  let lastPayload = null;
   let boardTimer = null;
   let shotTimer = null;
   let sending = false;
@@ -72,21 +75,6 @@
     resultEl.textContent = trimmed;
   }
 
-  function approvalSummary(req) {
-    if (!req) return "Needs a decision";
-    const bits = [];
-    if (req.question) bits.push(req.question);
-    const first = Array.isArray(req.approvals) ? req.approvals[0] : null;
-    if (first && typeof first === "object") {
-      const name = first.name || first.tool || first.function || first.kind;
-      const args = first.args || first.arguments || first;
-      bits.push((name ? name + " " : "") + JSON.stringify(args).slice(0, 180));
-    } else if (typeof first === "string") {
-      bits.push(first);
-    }
-    return bits.join(" — ") || "Approve tool calls";
-  }
-
   function el(tag, cls, text) {
     const node = document.createElement(tag);
     if (cls) node.className = cls;
@@ -97,13 +85,65 @@
   function actionBtn(label, cls, fn) {
     const btn = el("button", cls || "ghost", label);
     btn.type = "button";
-    btn.addEventListener("click", fn);
+    btn.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      fn();
+    });
     return btn;
   }
 
+  function optionsFor(req) {
+    if (req.options && req.options.length) return req.options;
+    if (req.approvals && req.approvals.length) {
+      return [
+        { label: "Approve", decision: "approve" },
+        { label: "Deny", decision: "deny" },
+      ];
+    }
+    const id = String(req.id || "");
+    const title = String(req.title || req.question || "").toLowerCase();
+    if (id.indexOf("recovery-") === 0 || title.indexOf("recovery") >= 0) {
+      return [
+        {
+          label: "Nothing happened — continue",
+          message:
+            "The last action did not take effect. Continue the plan. Observe the current page first and do not repeat that action.",
+        },
+        {
+          label: "Unsure — inspect then continue",
+          message:
+            "Unknown whether the last action took effect. Inspect the current page, then continue. Do not repeat the last action.",
+        },
+      ];
+    }
+    return [];
+  }
+
+  function fingerprint(open, finished) {
+    return JSON.stringify({
+      open: (open || []).map((t) => [
+        t.task_id,
+        t.phase,
+        t.used_requests,
+        (t.pending || []).map((p) => [p.id, p.title, (p.options || []).map((o) => o.label)]),
+      ]),
+      fin: (finished || []).map((t) => [t.task_id, t.phase]),
+      expandedId,
+    });
+  }
+
+  function typingInBoard() {
+    const active = document.activeElement;
+    if (!active) return false;
+    return openList.contains(active) || recentList.contains(active);
+  }
+
   function renderTask(task, opts) {
-    const card = el("article", "task phase-" + (task.phase || "unknown"));
-    const head = el("div", "task-head");
+    const open = Boolean(opts && opts.open);
+    const expanded = expandedId === task.task_id;
+    const card = el("article", "task phase-" + (task.phase || "unknown") + (expanded ? " expanded" : ""));
+    const head = el("button", "task-toggle");
+    head.type = "button";
     const badge = el("span", "badge", task.label || task.phase || "unknown");
     const id = el("strong", "task-id", task.task_id || "");
     head.appendChild(badge);
@@ -111,45 +151,58 @@
     if (task.used_requests != null) {
       head.appendChild(el("span", "hint", task.used_requests + " model calls"));
     }
+    const pending = task.pending || [];
+    if (open && pending.length && !expanded) {
+      head.appendChild(el("span", "hint", pending[0].title || "Needs a choice"));
+    }
+    head.appendChild(el("span", "chevron", expanded ? "Hide" : "Expand"));
+    head.addEventListener("click", () => {
+      expandedId = expanded ? "" : task.task_id;
+      currentId = task.task_id;
+      lastFp = "";
+      if (lastPayload) renderBoard(lastPayload);
+      else refreshBoard();
+    });
     card.appendChild(head);
+
+    if (!expanded) return card;
+
     if (task.query) card.appendChild(el("p", "task-query", task.query));
     if (task.error) card.appendChild(el("p", "error", String(task.error)));
 
-    const pending = task.pending || [];
     pending.forEach((req) => {
       if (!req || !req.id) return;
       const box = el("div", "pending");
-      box.appendChild(el("p", "", approvalSummary(req)));
-      const row = el("div", "row");
-      const hasTools = Array.isArray(req.approvals) && req.approvals.length;
-      if (hasTools || !req.question) {
-        row.appendChild(actionBtn("Approve", "", () => respond(task.task_id, req.id, "approve")));
-        row.appendChild(actionBtn("Deny", "ghost", () => respond(task.task_id, req.id, "deny")));
+      if (req.title) box.appendChild(el("p", "pending-title", req.title));
+      const row = el("div", "options");
+      const options = optionsFor(req);
+      if (!options.length) {
+        box.appendChild(el("p", "hint", "No choices on this request. Cancel the task or wait."));
       }
-      if (req.question && !hasTools) {
-        const input = document.createElement("input");
-        input.type = "text";
-        input.placeholder = "Reply to the agent";
-        input.setAttribute("aria-label", "Reply");
-        row.appendChild(input);
+      options.forEach((opt) => {
+        if (!opt || !opt.label) return;
+        const decision = opt.decision || "";
+        const cls = decision === "deny" ? "ghost danger" : decision === "approve" ? "" : "ghost";
         row.appendChild(
-          actionBtn("Reply", "", () => respond(task.task_id, req.id, "", input.value.trim()))
+          actionBtn(opt.label, cls, () =>
+            respond(task.task_id, req.id, decision, opt.message || "")
+          )
         );
-      }
+      });
       box.appendChild(row);
       card.appendChild(box);
     });
 
-    const actions = task.actions || [];
     const row = el("div", "row");
+    const actions = task.actions || [];
     if (actions.includes("pause")) {
       row.appendChild(actionBtn("Pause", "ghost", () => control(task.task_id, "pause")));
     }
     if (actions.includes("resume")) {
       row.appendChild(actionBtn("Resume", "", () => control(task.task_id, "resume")));
     }
-    if (actions.includes("stop")) {
-      row.appendChild(actionBtn("Cancel", "ghost danger", () => control(task.task_id, "stop")));
+    if (actions.includes("stop") || open) {
+      row.appendChild(actionBtn("Cancel task", "ghost danger", () => control(task.task_id, "stop")));
     }
     if (opts && opts.finished) {
       row.appendChild(
@@ -166,15 +219,19 @@
   function renderBoard(payload) {
     const open = payload.open || (payload.tasks || []).filter((t) => OPEN.has(t.phase));
     const finished = (payload.tasks || []).filter((t) => !OPEN.has(t.phase)).slice(0, 10);
+    const fp = fingerprint(open, finished);
+    if (fp === lastFp) return;
+    if (typingInBoard()) return;
+    lastFp = fp;
     boardMeta.textContent = open.length
-      ? open.length + " open on the sandbox"
+      ? open.length + " open — expand one to choose"
       : "Idle";
     openList.innerHTML = "";
     if (!open.length) {
       openEmpty.hidden = false;
     } else {
       openEmpty.hidden = true;
-      open.forEach((task) => openList.appendChild(renderTask(task, {})));
+      open.forEach((task) => openList.appendChild(renderTask(task, { open: true })));
     }
     recentList.innerHTML = "";
     if (!finished.length) {
@@ -192,6 +249,7 @@
   async function refreshBoard() {
     try {
       const data = await api("/api/tasks");
+      lastPayload = data;
       renderBoard(data);
     } catch (err) {
       boardMeta.textContent = err.message;
