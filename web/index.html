@@ -4,100 +4,134 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>NOCA command</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Cinzel:wght@500;700&family=Cormorant+Garamond:ital,wght@0,500;0,600;1,500&display=swap"
+      rel="stylesheet"
+    />
     <link rel="stylesheet" href="./styles.css" />
   </head>
   <body>
-    <header class="top">
-      <div>
-        <p class="kicker">bdastrup-mini.lan · home-native</p>
-        <h1>NOCA command</h1>
-      </div>
-      <p id="health" class="health">Checking operator…</p>
-    </header>
-
-    <main>
-      <section class="card command">
-        <label for="query">Command</label>
-        <textarea
-          id="query"
-          rows="4"
-          autofocus
-          placeholder="Open https://finance.yahoo.com/quote/NVDA and report last price, currency, daily change, and as-of time from the page text. Do not use screenshots. Do not sign in or trade."
-        ></textarea>
-        <p class="hint">English for the VM desktop. Ctrl+Enter sends. One sandbox, so one active task at a time is sanest.</p>
-        <label class="check">
-          <input id="ask-first" type="checkbox" />
-          Ask before each click (otherwise tools are pre-approved)
-        </label>
-        <div class="row">
-          <button id="start" type="button">Send</button>
+    <div class="salon">
+      <div class="fan" aria-hidden="true"></div>
+      <header class="top">
+        <div>
+          <p class="kicker">bdastrup-mini.lan · home-native</p>
+          <h1>NOCA command</h1>
         </div>
-      </section>
+        <p id="health" class="health">Checking operator…</p>
+      </header>
 
-      <section class="card">
-        <div class="row head">
-          <h2>Live tasks</h2>
-          <p id="board-meta" class="hint">Polling bdastrup-mini.lan…</p>
-        </div>
-        <p class="hint">Collapsed list. Expand a waiting task and tap one option. Polling will not rebuild the list while you are choosing.</p>
-        <p id="open-empty" class="empty">Nothing running. Send a command above.</p>
-        <div id="open-list" class="task-list"></div>
-      </section>
-
-      <section class="card">
-        <h2>Answer</h2>
-        <p id="result-empty" class="empty">When a task finishes, its written report shows here.</p>
-        <div id="result" class="answer" hidden></div>
-      </section>
-
-      <section class="card">
-        <div class="row head">
-          <h2>Desktop</h2>
-          <label class="check tight">
-            <input id="watch" type="checkbox" />
-            Watch while it works
+      <main>
+        <section class="card command">
+          <label for="query">Command</label>
+          <textarea
+            id="query"
+            rows="4"
+            autofocus
+            placeholder="Open https://finance.yahoo.com/quote/NVDA and report last price, currency, daily change, and as-of time from the page text. Do not use screenshots. Do not sign in or trade."
+          ></textarea>
+          <p class="hint">
+            English for the VM desktop. Ctrl+Enter sends. One sandbox, so one
+            active task at a time is sanest.
+          </p>
+          <label class="check">
+            <input id="ask-first" type="checkbox" />
+            Ask before each click (otherwise tools are pre-approved)
           </label>
-        </div>
-        <p class="hint">Still is a PNG on this page. Live view starts the noVNC tunnel on bdastrup-mini.lan and opens a new tab. Use the VNC password below, not the Linux login.</p>
-        <div class="row">
-          <button id="live" type="button">Live view</button>
-          <button id="shot" type="button" class="ghost">Show still</button>
-        </div>
-        <p id="live-status" class="hint" hidden></p>
-        <p id="vnc-wrap" class="vnc-pass" hidden>
-          VNC password
-          <code id="vnc-password"></code>
-          <span class="hint" id="vnc-hint"></span>
-        </p>
-        <p id="live-link-wrap" hidden>
-          <a id="live-link" href="#" target="_blank" rel="noopener">Open live desktop</a>
-        </p>
-        <p id="shot-error" class="error" hidden></p>
-        <img id="shot-img" alt="VM desktop" hidden />
-      </section>
+          <div class="row">
+            <button id="start" type="button">Send</button>
+          </div>
+        </section>
 
-      <section class="card">
-        <h2>Recent (finished)</h2>
-        <p id="recent-empty" class="empty">Completed, failed, and stopped jobs land here.</p>
-        <div id="recent-list" class="task-list"></div>
-      </section>
+        <section class="card">
+          <div class="row head">
+            <h2>Live tasks</h2>
+            <p id="board-meta" class="hint">Polling bdastrup-mini.lan…</p>
+          </div>
+          <p class="hint">
+            Collapsed list. Expand a waiting task and tap one option. Polling
+            will not rebuild the list while you are choosing.
+          </p>
+          <p id="open-empty" class="empty">Nothing running. Send a command above.</p>
+          <div id="open-list" class="task-list"></div>
+        </section>
 
-      <details class="card notes">
-        <summary>Statuses and what you can do</summary>
-        <ul>
-          <li><strong>Starting</strong> — planning. Pause or Cancel.</li>
-          <li><strong>Running</strong> — working on the VM. Pause or Cancel.</li>
-          <li><strong>Waiting for you</strong> — tool click or a question. Approve, Deny, Reply, or Cancel. Resume happens automatically after Approve/Deny/Reply.</li>
-          <li><strong>Paused</strong> — cooperative pause. Resume or Cancel.</li>
-          <li><strong>Interrupted</strong> — the runner died. Resume (recovery) or Cancel.</li>
-          <li><strong>Completed / Failed / Stopped</strong> — terminal. Read the answer. Same id cannot start new work; send a new command.</li>
-        </ul>
-        <p class="hint">
-          Copy <code>web/</code> to the Orange Pi <code>/noca/</code>. The page calls
-          <code>http://bdastrup-mini.lan:8788</code>. Stay on the LAN. Do not reboot the mini PC.
-        </p>
-      </details>
-    </main>
+        <section class="card">
+          <h2>Answer</h2>
+          <p id="result-empty" class="empty">
+            When a task finishes, its written report shows here.
+          </p>
+          <div id="result" class="answer" hidden></div>
+        </section>
+
+        <section class="card">
+          <div class="row head">
+            <h2>Desktop</h2>
+            <label class="check tight">
+              <input id="watch" type="checkbox" />
+              Watch while it works
+            </label>
+          </div>
+          <p class="hint">
+            Still is a PNG on this page. Live view starts the noVNC tunnel on
+            bdastrup-mini.lan and opens a new tab. Use the VNC password below,
+            not the Linux login.
+          </p>
+          <div class="row">
+            <button id="live" type="button">Live view</button>
+            <button id="shot" type="button" class="ghost">Show still</button>
+          </div>
+          <p id="live-status" class="hint" hidden></p>
+          <p id="vnc-wrap" class="vnc-pass" hidden>
+            VNC password
+            <code id="vnc-password"></code>
+            <span class="hint" id="vnc-hint"></span>
+          </p>
+          <p id="live-link-wrap" hidden>
+            <a id="live-link" href="#" target="_blank" rel="noopener">Open live desktop</a>
+          </p>
+          <p id="shot-error" class="error" hidden></p>
+          <img id="shot-img" alt="VM desktop" hidden />
+        </section>
+
+        <section class="card">
+          <h2>Recent (finished)</h2>
+          <p id="recent-empty" class="empty">
+            Completed, failed, and stopped jobs land here.
+          </p>
+          <div id="recent-list" class="task-list"></div>
+        </section>
+
+        <details class="card notes">
+          <summary>Statuses and what you can do</summary>
+          <ul>
+            <li><strong>Starting</strong> — planning. Pause or Cancel.</li>
+            <li><strong>Running</strong> — working on the VM. Pause or Cancel.</li>
+            <li>
+              <strong>Waiting for you</strong> — tool click or a question. Approve,
+              Deny, Reply, or Cancel. Resume happens automatically after
+              Approve/Deny/Reply.
+            </li>
+            <li><strong>Paused</strong> — cooperative pause. Resume or Cancel.</li>
+            <li>
+              <strong>Interrupted</strong> — the runner died. Resume (recovery) or
+              Cancel.
+            </li>
+            <li>
+              <strong>Completed / Failed / Stopped</strong> — terminal. Read the
+              answer. Same id cannot start new work; send a new command.
+            </li>
+          </ul>
+          <p class="hint">
+            Copy <code>web/</code> to the Orange Pi <code>/noca/</code>. The page
+            calls <code>http://bdastrup-mini.lan:8788</code>. Stay on the LAN. Do
+            not reboot the mini PC.
+          </p>
+        </details>
+      </main>
+    </div>
     <script src="./config.js"></script>
     <script src="./app.js"></script>
   </body>
