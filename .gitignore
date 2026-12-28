@@ -3,3 +3,5 @@
 .env.local
 *.cred
 .noca-state/
+__pycache__/
+*.pyc

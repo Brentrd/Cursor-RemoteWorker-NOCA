@@ -1,0 +1,529 @@
+#!/usr/bin/env python3
+"""LAN console API for NOCA. Runs on the operator mini PC, not the Orange Pi.
+
+The Pi (or any LAN browser) cannot reach Multipass 10.97.0.0/24 or loopback noVNC.
+This process wraps `noca` and optionally proxies a VM screenshot.
+It never returns NVIDIA_API_KEY, SSH, or VNC passwords.
+"""
+from __future__ import annotations
+
+import ipaddress
+import json
+import os
+import re
+import ssl
+import subprocess
+import sys
+import urllib.error
+import urllib.request
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import parse_qs, urlparse
+
+HOME = Path.home()
+SANDBOX = os.environ.get("NOCA_SANDBOX_NAME", "home-native")
+BIND = os.environ.get("NOCA_CONSOLE_BIND", "0.0.0.0")
+PORT = int(os.environ.get("NOCA_CONSOLE_PORT", "8788"))
+TOKEN = os.environ.get("NOCA_CONSOLE_TOKEN", "").strip()
+TASK_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$")
+LAN_NETS = (
+    ipaddress.ip_network("192.168.0.0/16"),
+    ipaddress.ip_network("10.0.0.0/8"),
+    ipaddress.ip_network("172.16.0.0/12"),
+    ipaddress.ip_network("127.0.0.0/8"),
+)
+
+
+def load_nvidia_env(env: dict[str, str]) -> None:
+    path = HOME / ".config" / "noca-home" / "nvidia.env"
+    if not path.is_file():
+        return
+    for raw in path.read_text(encoding="utf-8").splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        if line.startswith("export "):
+            line = line[len("export ") :]
+        if "=" not in line:
+            continue
+        key, val = line.split("=", 1)
+        key = key.strip()
+        val = val.strip().strip("'\"")
+        if key:
+            env[key] = val
+
+
+def noca_env() -> dict[str, str]:
+    env = os.environ.copy()
+    local_bin = str(HOME / ".local" / "bin")
+    env["PATH"] = local_bin + os.pathsep + env.get("PATH", "")
+    env["DOCKER_HOST"] = env.get("DOCKER_HOST", "unix:///var/run/docker.sock")
+    env["HOME"] = str(HOME)
+    load_nvidia_env(env)
+    return env
+
+
+def run_noca(args: list[str], timeout: int = 90) -> tuple[int, str, str]:
+    cmd = ["noca", *args]
+    proc = subprocess.run(
+        cmd,
+        capture_output=True,
+        text=True,
+        env=noca_env(),
+        timeout=timeout,
+        check=False,
+    )
+    return proc.returncode, proc.stdout, proc.stderr
+
+
+def parse_json(text: str):
+    text = (text or "").strip()
+    if not text:
+        return None
+    try:
+        return json.loads(text)
+    except json.JSONDecodeError:
+        pass
+    start, end = text.find("{"), text.rfind("}")
+    if start >= 0 and end > start:
+        try:
+            return json.loads(text[start : end + 1])
+        except json.JSONDecodeError:
+            pass
+    start, end = text.find("["), text.rfind("]")
+    if start >= 0 and end > start:
+        try:
+            return json.loads(text[start : end + 1])
+        except json.JSONDecodeError:
+            pass
+    return None
+
+
+def noca_json(args: list[str], timeout: int = 90):
+    code, out, err = run_noca(args, timeout=timeout)
+    data = parse_json(out) or parse_json(err)
+    return code, data, out, err
+
+
+def client_ip(handler: BaseHTTPRequestHandler) -> str:
+    # Only honor X-Forwarded-For from loopback (local reverse proxy).
+    # A WAN client must not spoof a LAN address.
+    real = handler.client_address[0]
+    try:
+        if ipaddress.ip_address(real).is_loopback:
+            forwarded = handler.headers.get("X-Forwarded-For", "")
+            if forwarded:
+                return forwarded.split(",", 1)[0].strip()
+    except ValueError:
+        pass
+    return real
+
+
+def ip_allowed(ip: str) -> bool:
+    try:
+        addr = ipaddress.ip_address(ip)
+    except ValueError:
+        return False
+    return any(addr in net for net in LAN_NETS)
+
+
+def cors_origin(handler: BaseHTTPRequestHandler) -> str:
+    origin = handler.headers.get("Origin", "")
+    if not origin:
+        return "*"
+    parsed = urlparse(origin)
+    host = parsed.hostname or ""
+    try:
+        addr = ipaddress.ip_address(host)
+        if any(addr in net for net in LAN_NETS):
+            return origin
+    except ValueError:
+        if host.endswith(".lan") or host.endswith(".local") or host in ("bdastrup-mini",):
+            return origin
+    return origin if origin.startswith("http://192.168.254.") else ""
+
+
+def send_cors(handler: BaseHTTPRequestHandler, origin: str) -> None:
+    if origin:
+        handler.send_header("Access-Control-Allow-Origin", origin)
+        handler.send_header("Vary", "Origin")
+    handler.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+    handler.send_header(
+        "Access-Control-Allow-Headers",
+        "Content-Type, Authorization, X-Noca-Token",
+    )
+    handler.send_header("Access-Control-Max-Age", "600")
+
+
+def origin_allowed(handler: BaseHTTPRequestHandler) -> bool:
+    origin = handler.headers.get("Origin", "")
+    if not origin:
+        return True
+    return bool(cors_origin(handler))
+
+
+def authorized(handler: BaseHTTPRequestHandler) -> bool:
+    ip = client_ip(handler)
+    if not ip_allowed(ip):
+        return False
+    if not origin_allowed(handler):
+        return False
+    if not TOKEN:
+        return True
+    header = handler.headers.get("Authorization", "")
+    given = handler.headers.get("X-Noca-Token", "")
+    if header.lower().startswith("bearer "):
+        given = header[7:].strip()
+    return given == TOKEN
+
+
+def read_json_body(handler: BaseHTTPRequestHandler) -> dict:
+    length = int(handler.headers.get("Content-Length") or "0")
+    if length <= 0 or length > 64_000:
+        return {}
+    raw = handler.rfile.read(length)
+    try:
+        data = json.loads(raw.decode("utf-8"))
+    except (json.JSONDecodeError, UnicodeDecodeError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def target_name() -> str:
+    path = HOME / ".config" / "noca-home" / "target-name"
+    if path.is_file():
+        return path.read_text(encoding="utf-8").strip()
+    return ""
+
+
+def creds_map() -> dict[str, str]:
+    name = target_name()
+    if not name:
+        return {}
+    code, data, out, err = noca_json(["vm", "credentials", name, "--output", "json"])
+    result: dict[str, str] = {}
+    if isinstance(data, dict):
+        for key, val in data.items():
+            if isinstance(val, str):
+                result[str(key).upper()] = val
+            elif isinstance(val, dict):
+                for k2, v2 in val.items():
+                    if isinstance(v2, str):
+                        result[str(k2).upper()] = v2
+    text = out or err
+    for line in text.splitlines():
+        if ":" in line:
+            k, v = line.split(":", 1)
+        elif "=" in line:
+            k, v = line.split("=", 1)
+        else:
+            parts = line.split(None, 1)
+            if len(parts) != 2:
+                continue
+            k, v = parts
+        k = re.sub(r"[^A-Za-z0-9_]", "_", k.strip()).upper()
+        v = v.strip()
+        if k and v and k not in result:
+            result[k] = v
+    return result
+
+
+def vm_host() -> str:
+    name = target_name()
+    code, data, out, _ = noca_json(["vm", "list", "--output", "json"])
+    if isinstance(data, dict):
+        items = data.get("vms") or data.get("items") or data.get("targets") or [data]
+    elif isinstance(data, list):
+        items = data
+    else:
+        items = []
+    for item in items:
+        if isinstance(item, str) and name and item == name:
+            continue
+        if not isinstance(item, dict):
+            continue
+        item_name = str(item.get("name") or item.get("id") or item.get("vm") or "")
+        if name and item_name and item_name != name:
+            continue
+        host = item.get("host") or item.get("ip") or item.get("address")
+        if host:
+            return str(host)
+    return "10.97.0.162"
+
+
+def fetch_screenshot() -> tuple[bytes, str]:
+    creds = creds_map()
+    token = (
+        creds.get("SERVICE_AUTH_TOKEN")
+        or creds.get("CONTROLLER_TOKEN")
+        or creds.get("TOKEN")
+        or creds.get("AUTH_TOKEN")
+        or ""
+    )
+    host = vm_host()
+    url = f"https://{host}:8000/screenshot/"
+    ctx = ssl._create_unverified_context()
+    req = urllib.request.Request(url)
+    if token:
+        req.add_header("Authorization", f"Bearer {token}")
+    try:
+        with urllib.request.urlopen(req, context=ctx, timeout=20) as resp:
+            body = resp.read()
+            ctype = resp.headers.get("Content-Type", "application/octet-stream")
+    except urllib.error.URLError as exc:
+        raise RuntimeError(f"screenshot request failed: {exc}") from exc
+    if body[:8] == b"\x89PNG\r\n\x1a\n" or body[:2] == b"\xff\xd8":
+        return body, "image/png" if body[:8] == b"\x89PNG\r\n\x1a\n" else "image/jpeg"
+    try:
+        payload = json.loads(body.decode("utf-8"))
+    except (json.JSONDecodeError, UnicodeDecodeError) as exc:
+        raise RuntimeError("screenshot was not an image") from exc
+    return decode_screenshot_json(payload), "image/png"
+
+
+def decode_screenshot_json(payload) -> bytes:
+    import base64
+
+    cands: list[str] = []
+
+    def walk(obj) -> None:
+        if isinstance(obj, dict):
+            for val in obj.values():
+                walk(val)
+        elif isinstance(obj, list):
+            for val in obj[:8]:
+                walk(val)
+        elif isinstance(obj, str) and len(obj) > 200:
+            cands.append(obj)
+
+    walk(payload)
+    for raw in cands:
+        s = raw.split(",", 1)[-1] if raw.startswith("data:image") else raw
+        try:
+            blob = base64.b64decode(s, validate=False)
+        except Exception:
+            continue
+        if blob[:8] == b"\x89PNG\r\n\x1a\n" or blob[:2] == b"\xff\xd8":
+            return blob
+    raise RuntimeError("no PNG/JPEG in screenshot JSON")
+
+
+def compact_status(data) -> dict:
+    if not isinstance(data, dict):
+        return {"raw": data}
+    final = data.get("final") if isinstance(data.get("final"), dict) else {}
+    requests = data.get("requests") or []
+    pending = []
+    for req in requests:
+        if not isinstance(req, dict):
+            continue
+        payload = req.get("payload") if isinstance(req.get("payload"), dict) else {}
+        pending.append(
+            {
+                "id": req.get("id") or req.get("request_id") or payload.get("request_id"),
+                "status": req.get("status"),
+                "kind": req.get("kind"),
+                "question": payload.get("question"),
+                "approvals": payload.get("approvals") or [],
+            }
+        )
+    return {
+        "task_id": data.get("task_id"),
+        "status": data.get("status"),
+        "state": data.get("state"),
+        "used_requests": data.get("used_requests"),
+        "query": data.get("query") or data.get("original_query"),
+        "conclusion": final.get("conclusion") if final else None,
+        "pending": pending,
+        "plan": data.get("plan"),
+    }
+
+
+class Handler(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+
+    def log_message(self, fmt: str, *args) -> None:
+        sys.stderr.write("%s - %s\n" % (self.address_string(), fmt % args))
+
+    def _origin(self) -> str:
+        return cors_origin(self)
+
+    def send_json(self, code: int, payload) -> None:
+        body = json.dumps(payload, default=str).encode("utf-8")
+        origin = self._origin()
+        self.send_response(code)
+        send_cors(self, origin)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def send_bytes(self, code: int, blob: bytes, content_type: str) -> None:
+        origin = self._origin()
+        self.send_response(code)
+        send_cors(self, origin)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(blob)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(blob)
+
+    def do_OPTIONS(self) -> None:
+        origin = self._origin()
+        self.send_response(204)
+        send_cors(self, origin)
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
+    def do_GET(self) -> None:
+        if not authorized(self):
+            self.send_json(403, {"error": "forbidden"})
+            return
+        parsed = urlparse(self.path)
+        path = parsed.path.rstrip("/") or "/"
+        qs = parse_qs(parsed.query)
+        try:
+            self.handle_get(path, qs)
+        except subprocess.TimeoutExpired:
+            self.send_json(504, {"error": "noca timed out"})
+        except Exception as exc:
+            self.send_json(500, {"error": str(exc)})
+
+    def do_POST(self) -> None:
+        if not authorized(self):
+            self.send_json(403, {"error": "forbidden"})
+            return
+        parsed = urlparse(self.path)
+        path = parsed.path.rstrip("/") or "/"
+        try:
+            self.handle_post(path, read_json_body(self))
+        except subprocess.TimeoutExpired:
+            self.send_json(504, {"error": "noca timed out"})
+        except Exception as exc:
+            self.send_json(500, {"error": str(exc)})
+
+    def handle_get(self, path: str, qs: dict) -> None:
+        if path in ("/", "/api/health"):
+            code, _, _, _ = run_noca(["version"], timeout=10)
+            self.send_json(
+                200,
+                {
+                    "ok": True,
+                    "sandbox": SANDBOX,
+                    "noca": code == 0,
+                    "target": target_name() or None,
+                },
+            )
+            return
+        if path == "/api/tasks":
+            code, data, out, err = noca_json(["task", "list", SANDBOX, "--output", "json"])
+            if data is None:
+                code, data, out, err = noca_json(["task", "list", SANDBOX])
+            self.send_json(200 if code == 0 else 502, {"ok": code == 0, "tasks": data, "stderr": err[-2000:]})
+            return
+        if path == "/api/screenshot":
+            blob, ctype = fetch_screenshot()
+            self.send_bytes(200, blob, ctype)
+            return
+        m = re.fullmatch(r"/api/tasks/([^/]+)/(status|result|events|feedback)", path)
+        if m:
+            task_id, kind = m.group(1), m.group(2)
+            if not TASK_ID_RE.match(task_id):
+                self.send_json(400, {"error": "bad task id"})
+                return
+            cmd = {
+                "status": ["task", "status", SANDBOX, "--task-id", task_id],
+                "result": ["task", "result", SANDBOX, "--task-id", task_id],
+                "events": ["task", "events", SANDBOX, "--task-id", task_id, "--limit", "80"],
+                "feedback": ["task", "feedback", "list", SANDBOX, "--task-id", task_id],
+            }[kind]
+            code, data, out, err = noca_json(cmd)
+            if kind == "status" and isinstance(data, dict):
+                payload = {"ok": code == 0, "compact": compact_status(data), "task": data}
+            else:
+                payload = {"ok": code == 0, "data": data, "stdout": out[-4000:] if data is None else None}
+            if code != 0:
+                payload["stderr"] = (err or out)[-2000:]
+            self.send_json(200 if code == 0 else 502, payload)
+            return
+        self.send_json(404, {"error": "not found"})
+
+    def handle_post(self, path: str, body: dict) -> None:
+        if path == "/api/tasks":
+            task_id = str(body.get("task_id") or "").strip()
+            query = str(body.get("query") or "").strip()
+            approve = bool(body.get("approve_tools", True))
+            if not TASK_ID_RE.match(task_id):
+                self.send_json(400, {"error": "task_id must be letters, digits, dot, underscore, hyphen"})
+                return
+            if not query or len(query) > 8000:
+                self.send_json(400, {"error": "query required (max 8000 chars)"})
+                return
+            args = ["task", "start", SANDBOX, "--task-id", task_id, "--query", query]
+            if approve:
+                args.append("--approve-tools")
+            code, out, err = run_noca(args, timeout=120)
+            self.send_json(
+                200 if code == 0 else 502,
+                {"ok": code == 0, "task_id": task_id, "stdout": out[-4000:], "stderr": err[-2000:]},
+            )
+            return
+        m = re.fullmatch(r"/api/tasks/([^/]+)/(stop|resume|respond)", path)
+        if not m:
+            self.send_json(404, {"error": "not found"})
+            return
+        task_id, action = m.group(1), m.group(2)
+        if not TASK_ID_RE.match(task_id):
+            self.send_json(400, {"error": "bad task id"})
+            return
+        if action == "stop":
+            code, out, err = run_noca(["task", "stop", SANDBOX, "--task-id", task_id])
+        elif action == "resume":
+            code, out, err = run_noca(["task", "start", SANDBOX, "--task-id", task_id])
+        else:
+            request_id = str(body.get("request_id") or "").strip()
+            decision = str(body.get("decision") or "approve").strip()
+            if not request_id:
+                self.send_json(400, {"error": "request_id required"})
+                return
+            if decision not in ("approve", "deny"):
+                self.send_json(400, {"error": "decision must be approve or deny"})
+                return
+            code, out, err = run_noca(
+                [
+                    "task",
+                    "respond",
+                    SANDBOX,
+                    "--task-id",
+                    task_id,
+                    "--request-id",
+                    request_id,
+                    "--decision",
+                    decision,
+                ]
+            )
+            if code == 0:
+                r2, o2, e2 = run_noca(["task", "start", SANDBOX, "--task-id", task_id])
+                out += "\n" + o2
+                err += "\n" + e2
+                code = r2 if r2 != 0 else code
+        self.send_json(
+            200 if code == 0 else 502,
+            {"ok": code == 0, "stdout": out[-4000:], "stderr": err[-2000:]},
+        )
+
+
+def main() -> None:
+    server = ThreadingHTTPServer((BIND, PORT), Handler)
+    print(f"noca-console listening on http://{BIND}:{PORT} sandbox={SANDBOX}", flush=True)
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        server.server_close()
+
+
+if __name__ == "__main__":
+    main()

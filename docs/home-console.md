@@ -1,17 +1,20 @@
 # Home console (Orange Pi → mini PC)
 
-This repo is the **NOCA operator kit** on `bdastrup-mini`. It is **not** the Orange Pi web-publish project. A LAN dashboard that sends tasks and shows results should live in that separate folder and talk to this box over the home network.
+This repo is the **NOCA operator kit** on `bdastrup-mini`. Copy **`web/` only** into the Orange Pi publish folder. The Pi serves static files; the mini PC runs the API.
 
-Cursor on the Windows PC can clone this repo (read-only context) plus the Orange Pi site repo (the thing you publish).
+Cursor on the Windows PC can clone this repo (read-only context) plus the Orange Pi site repo (the thing you publish). Drop `web/index.html`, `web/styles.css`, `web/app.js`, and `web/config.js` into that folder as `/noca/`.
 
-## What this repo already gives you
+## What ships in git
 
-| In git | Use it for |
+| Path | Where it runs |
 | --- | --- |
-| `scripts/*.sh` | Install and doctor the operator |
-| `config/models.env` | Default NVIDIA catalog model IDs |
-| `docs/layout.md` | Operator vs Multipass target vs Cursor worker |
-| This file | How a website should call NOCA |
+| `web/` | Orange Pi, nginx at `http://192.168.254.4/noca/` |
+| `deploy/nginx-noca.conf` | Orange Pi nginx snippet |
+| `console-api/noca_console.py` | Mini PC, LAN port **8788** |
+| `systemd/noca-console.service` | Mini PC user unit |
+| `scripts/08-console-api.sh` | Enable and start that unit |
+
+Ubuntu 24.04 or 26.04 on the Pi is fine; these are static files.
 
 ## What is not in git (on the mini PC only)
 
@@ -28,11 +31,12 @@ If the NVIDIA key leaks, rotate it at [build.nvidia.com/settings/api-keys](https
 
 ```
 Windows 11 PC          Orange Pi 4 Pro         bdastrup-mini
-(Cursor locally,        (publish static or      192.168.254.163
- Orange Pi site repo)    small site here)        enp2s0
+(Cursor locally,        nginx /noca/            192.168.254.163
+ Orange Pi site repo)    192.168.254.4           enp2s0
         │                      │                        │
         └──────────────────────┴── LAN 192.168.254.0/24─┘
                                         │
+                                        ├── noca-console :8788  ← browser talks here
                                         ├── noca CLI, router :8090 (loopback)
                                         ├── OpenShell gateway
                                         └── Multipass VM 10.97.0.162
@@ -40,56 +44,64 @@ Windows 11 PC          Orange Pi 4 Pro         bdastrup-mini
                                               noVNC via SSH tunnel 127.0.0.1:33609
 ```
 
-The Orange Pi **cannot** reach `10.97.0.162` or `127.0.0.1:33609`. Those exist only on the mini PC. The site must call **something on 192.168.254.163** (SSH or a small HTTP API you add), which then runs `noca` and optionally fetches a screenshot.
+The Orange Pi **cannot** reach `10.97.0.162` or `127.0.0.1:33609`. Those exist only on the mini PC. The page in `web/` calls **`http://192.168.254.163:8788`**, which runs `noca` and optionally fetches a screenshot from the VM.
 
 Do not port-forward NOCA, VNC, or the NVIDIA key to the internet.
 
-## Names the dashboard should hard-code
+## Start the API on the mini PC
+
+```bash
+cd ~/noca-home
+git pull
+chmod +x scripts/*.sh
+./scripts/08-console-api.sh
+curl -sS http://127.0.0.1:8788/api/health
+```
+
+Optional shared token: add `Environment=NOCA_CONSOLE_TOKEN=…` to `~/.config/systemd/user/noca-console.service`, `systemctl --user daemon-reload && systemctl --user restart noca-console`, and put the same string in `web/config.js` (`token`). LAN IP allowlist is always on.
+
+## Copy to the Orange Pi
+
+1. Copy `web/*` to `/var/www/html/noca/` (or your existing publish folder so the URL is `/noca/`).
+2. Include `deploy/nginx-noca.conf` (or the `location /noca/` block) and `nginx -s reload`.
+3. Open `http://192.168.254.4/noca/` (one slash after the host; trailing slash after `noca`).
+4. If the mini PC LAN IP changed, edit `config.js` `apiBase`.
+
+`config.js` already has:
+
+```js
+apiBase: "http://192.168.254.163:8788"
+```
+
+## Names the dashboard uses
 
 | | Value |
 | --- | --- |
-| SSH | `brentrd@192.168.254.163` or `brentrd@bdastrup-mini.lan` |
+| API | `http://192.168.254.163:8788` |
 | Sandbox | `home-native` |
 | CLI on PATH | `$HOME/.local/bin/noca` |
 | Docker | `DOCKER_HOST=unix:///var/run/docker.sock` |
 | Models | `nvidia/nemotron-3.5-super-vl-120b-a12b` (stay on NVIDIA while learning) |
 
-Each new experiment needs a **new** `--task-id`. Reusing an id with `--query` fails.
+Each new experiment needs a **new** `--task-id`. Reusing an id with `--query` fails. The page stamps `job-YYYYMMDD-HHMMSS`.
 
-## CLI the website should wrap
+## API routes (LAN)
 
-On the mini PC, every shell:
+| Method | Path | What |
+| --- | --- | --- |
+| GET | `/api/health` | Operator reachable, sandbox name, VM id |
+| GET | `/api/tasks` | `noca task list` |
+| POST | `/api/tasks` | `{ task_id, query, approve_tools }` → `noca task start` |
+| GET | `/api/tasks/:id/status` | Compact status + pending approvals |
+| GET | `/api/tasks/:id/result` | Written answer (not a picture) |
+| GET | `/api/tasks/:id/events` | Event log |
+| GET | `/api/tasks/:id/feedback` | Approval queue |
+| POST | `/api/tasks/:id/respond` | `{ request_id, decision }` then resume |
+| POST | `/api/tasks/:id/stop` | Stop |
+| POST | `/api/tasks/:id/resume` | Resume without a new query |
+| GET | `/api/screenshot` | PNG from the computer controller |
 
-```bash
-export PATH="$HOME/.local/bin:$PATH"
-export DOCKER_HOST=unix:///var/run/docker.sock
-# shellcheck disable=SC1090
-source ~/.config/noca-home/nvidia.env
-```
-
-Send work (English query, unique id). `--approve-tools` skips per-click pauses:
-
-```bash
-noca task start home-native --task-id <unique-id> --approve-tools \
-  --query '…'
-```
-
-Without `--approve-tools`, poll and resume:
-
-```bash
-noca task status home-native --task-id <id>
-noca task feedback list home-native --task-id <id>
-noca task respond home-native --task-id <id> --request-id <rid> --decision approve
-noca task start home-native --task-id <id>   # resume: no --query
-```
-
-Report (this is the answer, not a picture):
-
-```bash
-noca task result home-native --task-id <id>
-noca task events home-native --task-id <id> --limit 50
-noca task stop home-native --task-id <id>
-```
+The API never returns `NVIDIA_API_KEY`, SSH, or VNC passwords.
 
 A good first dashboard query (browser text, not screenshots):
 
@@ -100,25 +112,23 @@ Read NVDA last price, currency, daily change, and as-of time from page text.
 Do not use screenshots. Do not sign in or trade. Stop and report those four values.
 ```
 
-Prefer a **direct URL** over “open the site then search.” Chromium in the VM may show `about:blank` and a `--no-sandbox` banner while the controller starts; that is normal.
+Prefer a **direct URL** over “open the site then search.” Chromium in the VM may show `about:blank` and a `--no-sandbox` banner while the controller starts; that is normal. Leave **Pre-approve tools** checked unless you want the page to show an Approve button per click.
 
 ## Screenshots vs live desktop vs text result
 
-| Want | How (always from the mini PC, then proxy to the Pi) |
+| Want | How |
 | --- | --- |
-| Text answer | `noca task result` |
-| Still of the VM | Computer controller `GET https://<vm-ip>:8000/screenshot/` with the VM service token from `noca vm credentials`. Only reachable from the mini PC (VM IP is `10.97.0.162`). |
+| Text answer | Result panel (`noca task result`) |
+| Still of the VM | **Refresh screenshot** on the page (mini PC proxies `GET https://<vm-ip>:8000/screenshot/`) |
 | Live view | `noca vm tunnel <vm> --local-port 33609` then SSH `-L 33609:127.0.0.1:33609` from the viewer. URL path `/vnc.html?autoconnect=true&resize=scale`. Password is **VNC_PASSWORD**, not `brentrd`. |
 
 Do not put localhost View-desktop URLs in chat as markdown links; Cursor rewrites them to a random port.
 
-## Suggested split when you build the site
+## Split
 
-1. **This git repo** stays operator scripts + docs. Do not publish it to the Pi.
-2. **Orange Pi project folder** (local Cursor): UI (form, status, result, optional `<img>`).
-3. **Thin API or SSH helper on the mini PC** (new, not written yet): bind to LAN only, auth, run the commands above, never return `nvidia.env`.
-
-Keep secrets on `bdastrup-mini`. The Pi gets task ids, status JSON, result text, and optionally PNG bytes.
+1. **This git repo** — operator scripts, `console-api`, and a copy of `web/` to paste into the Pi folder.
+2. **Orange Pi project folder** (local Cursor) — you copy `web/` here and publish to `192.168.254.4/noca`.
+3. **API on the mini PC** — `scripts/08-console-api.sh`. Secrets stay on `bdastrup-mini`.
 
 ## Known hosted-API issues (not the Pi)
 

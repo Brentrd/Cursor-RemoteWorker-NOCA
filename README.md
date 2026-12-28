@@ -12,7 +12,7 @@ The mini PC is the **operator**: Docker, the `noca` CLI, the OpenShell gateway, 
 
 Cursor control is a separate outbound worker named **`noca-mini`**. After it is online, I can SSH-equivalent into the box from this chat (packages, `noca` commands, logs) without you opening inbound ports.
 
-See [docs/layout.md](docs/layout.md) for the diagram. For a LAN website (for example on the Orange Pi 4 Pro) that sends tasks and shows results or screenshots, see [docs/home-console.md](docs/home-console.md). That site is a **separate project folder**; this repo stays the operator kit.
+See [docs/layout.md](docs/layout.md) for the diagram. A LAN dashboard lives in `web/` (copy to the Orange Pi as `/noca/`) and talks to `console-api/` on this mini PC. Details: [docs/home-console.md](docs/home-console.md).
 
 ## This mini PC
 
@@ -133,6 +133,18 @@ noca task result home-native --task-id home-screenshot-1
 ```
 
 Watch the VM desktop with `noca vm dashboard` or the `View desktop` URL from `vm create`. From Windows, SSH-forward the tunnel port (currently **33609** for this VM) and paste `http://127.0.0.1:33609/vnc.html?autoconnect=true&resize=scale` — do not click a chat hyperlink. VNC password is `noca vm credentials`, not the Linux login. Details: [docs/home-console.md](docs/home-console.md).
+
+## Home console (Orange Pi `/noca`)
+
+On the mini PC:
+
+```bash
+cd ~/noca-home
+git pull
+./scripts/08-console-api.sh
+```
+
+That binds `http://192.168.254.163:8788` (LAN only). Copy `web/` onto the Orange Pi so nginx serves `http://192.168.254.4/noca/`. `web/config.js` already points at the mini PC. Do not copy `nvidia.env` or this whole repo onto the Pi.
 
 ## Cleanup (optional)
 

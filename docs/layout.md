@@ -13,13 +13,13 @@ You (Cursor / Grok Build, or Cursor locally on Windows)
          └── NOCA controllers on :8000 :8001 :8002
              (computer, browser, terminal)
 
-Orange Pi 4 Pro (optional LAN website)
+Orange Pi 4 Pro  http://192.168.254.4/noca/   (static copy of web/)
         │  must not hold NVIDIA_API_KEY
-        ▼  HTTP/SSH to the mini PC only — cannot see 10.97.0.162
- mini PC helper (not in this repo yet)
+        ▼  browser → http://192.168.254.163:8788  (cannot see 10.97.0.162)
+ mini PC noca-console  (console-api/noca_console.py)
 ```
 
-A home dashboard that sends tasks and shows results belongs in the **Orange Pi publish folder**, not this kit. See [home-console.md](home-console.md).
+Copy `web/` into the Orange Pi publish folder. The API stays on the mini PC. See [home-console.md](home-console.md).
 
 NOCA never drives the Server TTY. `noca vm create` builds an isolated Ubuntu 24.04 desktop with X11, which is what NVIDIA documents for Linux.
 
