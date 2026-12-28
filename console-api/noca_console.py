@@ -405,7 +405,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def handle_get(self, path: str, qs: dict) -> None:
         if path in ("/", "/api/health"):
-            code, _, _, _ = run_noca(["version"], timeout=10)
+            code, _, _ = run_noca(["version"], timeout=10)
             self.send_json(
                 200,
                 {
