@@ -473,7 +473,19 @@ DONE_STATES = {
     "cancelled",
     "canceled",
 }
-SETTLED_REQ = {"resolved", "approved", "denied", "completed", "done", "closed"}
+SETTLED_REQ = {
+    "resolved",
+    "approved",
+    "denied",
+    "completed",
+    "done",
+    "closed",
+    "superseded",
+    "consumed",
+    "answered",
+    "applied",
+}
+LIVE_REQ = {"", "pending", "waiting", "requested", "open"}
 RECOVERY_OPTIONS = [
     {
         "label": "Nothing happened — continue",
@@ -606,11 +618,13 @@ def pending_title(req: dict, payload: dict, options: list[dict]) -> str:
             if tool:
                 return "Approve " + str(tool) + "?"
         return "Approve or deny this action"
+    question = str(payload.get("question") or "")
     rid = str(req.get("id") or "")
-    if rid.startswith("recovery-") or str(payload.get("question") or "").lower().startswith(
-        "recovery required"
-    ):
-        reason = payload.get("reason") or "unresolved action"
+    if rid.startswith("recovery-") or question.lower().startswith("recovery required"):
+        reason = payload.get("reason")
+        if not reason:
+            match = re.search(r"Recovery required \(([^)]+)\)", question, re.I)
+            reason = match.group(1) if match else "unresolved action"
         return "Recovery: " + str(reason).replace("_", " ")
     if payload.get("question"):
         return "Waiting for a choice"
@@ -646,7 +660,7 @@ def compact_status(data) -> dict:
         if not isinstance(req, dict):
             continue
         status = str(req.get("status") or "").lower()
-        if status in SETTLED_REQ:
+        if status in SETTLED_REQ or (status and status not in LIVE_REQ):
             continue
         payload = req.get("payload") if isinstance(req.get("payload"), dict) else {}
         options = pending_options(req, payload)
@@ -990,7 +1004,9 @@ class Handler(BaseHTTPRequestHandler):
                 r2, o2, e2 = run_noca(["task", "start", SANDBOX, "--task-id", task_id])
                 out += "\n" + o2
                 err += "\n" + e2
-                code = r2 if r2 != 0 else code
+                blob = ((e2 or "") + " " + (o2 or "")).lower()
+                if r2 != 0 and "terminal_task" not in blob and "runner_active" not in blob:
+                    code = r2
         self.send_json(
             200 if code == 0 else 502,
             {"ok": code == 0, "stdout": out[-4000:], "stderr": err[-2000:]},

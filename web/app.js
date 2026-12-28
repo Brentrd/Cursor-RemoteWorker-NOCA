@@ -49,9 +49,24 @@
       data = { error: text || res.statusText };
     }
     if (!res.ok) {
-      throw new Error(data.error || data.stderr || res.statusText);
+      throw new Error(friendlyError(data.error || data.stderr || res.statusText));
     }
     return data;
+  }
+
+  function friendlyError(msg) {
+    const text = String(msg || "").replace(/^Error:\s*/i, "");
+    const low = text.toLowerCase();
+    if (low.indexOf("terminal_task") >= 0) {
+      return "This job already ended. Send a new command (it needs a new id).";
+    }
+    if (low.indexOf("runner_active") >= 0) {
+      return "That job is already running.";
+    }
+    if (low.indexOf("stale_revision") >= 0) {
+      return "The job changed. Expand it again and pick once.";
+    }
+    return text;
   }
 
   function post(path, body) {
@@ -252,7 +267,7 @@
       lastPayload = data;
       renderBoard(data);
     } catch (err) {
-      boardMeta.textContent = err.message;
+      boardMeta.textContent = friendlyError(err.message);
     }
   }
 
@@ -328,7 +343,7 @@
       if (action === "stop") currentId = taskId;
       await refreshBoard();
     } catch (err) {
-      boardMeta.textContent = err.message;
+      boardMeta.textContent = friendlyError(err.message);
     }
   }
 
@@ -340,7 +355,7 @@
       await post("/api/tasks/" + encodeURIComponent(taskId) + "/respond", body);
       await refreshBoard();
     } catch (err) {
-      boardMeta.textContent = err.message;
+      boardMeta.textContent = friendlyError(err.message);
     }
   }
 
