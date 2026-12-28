@@ -57,10 +57,20 @@
             Watch while it works
           </label>
         </div>
-        <p class="hint">Still of the Multipass Ubuntu desktop. Live view is noVNC on the mini PC, not this page.</p>
+        <p class="hint">Still is a PNG on this page. Live view starts the noVNC tunnel on bdastrup-mini.lan and opens a new tab. Use the VNC password below, not the Linux login.</p>
         <div class="row">
-          <button id="shot" type="button" class="ghost">Show desktop</button>
+          <button id="live" type="button">Live view</button>
+          <button id="shot" type="button" class="ghost">Show still</button>
         </div>
+        <p id="live-status" class="hint" hidden></p>
+        <p id="vnc-wrap" class="vnc-pass" hidden>
+          VNC password
+          <code id="vnc-password"></code>
+          <span class="hint" id="vnc-hint"></span>
+        </p>
+        <p id="live-link-wrap" hidden>
+          <a id="live-link" href="#" target="_blank" rel="noopener">Open live desktop</a>
+        </p>
         <p id="shot-error" class="error" hidden></p>
         <img id="shot-img" alt="VM desktop" hidden />
       </section>

@@ -2,8 +2,9 @@
 """LAN console API for NOCA. Runs on the operator mini PC, not the Orange Pi.
 
 The Pi (or any LAN browser) cannot reach Multipass 10.97.0.0/24 or loopback noVNC.
-This process wraps `noca` and optionally proxies a VM screenshot.
-It never returns NVIDIA_API_KEY, SSH, or VNC passwords.
+This process wraps `noca`, proxies a VM screenshot, and can start a LAN noVNC tunnel.
+It never returns NVIDIA_API_KEY or SSH passwords. The VNC password is returned only
+to LAN callers for the live-desktop page.
 """
 from __future__ import annotations
 
@@ -11,9 +12,12 @@ import ipaddress
 import json
 import os
 import re
+import signal
+import socket
 import ssl
 import subprocess
 import sys
+import time
 import urllib.error
 import urllib.request
 from datetime import datetime
@@ -26,6 +30,10 @@ SANDBOX = os.environ.get("NOCA_SANDBOX_NAME", "home-native")
 BIND = os.environ.get("NOCA_CONSOLE_BIND", "0.0.0.0")
 PORT = int(os.environ.get("NOCA_CONSOLE_PORT", "8788"))
 TOKEN = os.environ.get("NOCA_CONSOLE_TOKEN", "").strip()
+NOVNC_PORT = int(os.environ.get("NOCA_NOVNC_PORT", "33609"))
+NOVNC_BIND = os.environ.get("NOCA_NOVNC_BIND", "0.0.0.0")
+NOVNC_PUBLIC = os.environ.get("NOCA_NOVNC_PUBLIC_HOST", "bdastrup-mini.lan")
+PID_FILE = HOME / ".config" / "noca-home" / "novnc-tunnel.pid"
 TASK_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$")
 LAN_NETS = (
     ipaddress.ip_network("192.168.0.0/16"),
@@ -230,6 +238,137 @@ def creds_map() -> dict[str, str]:
         if k and v and k not in result:
             result[k] = v
     return result
+
+
+def vnc_password_only() -> str:
+    creds = creds_map()
+    for key in ("VNC_PASSWORD", "NOVNC_PASSWORD", "DESKTOP_PASSWORD"):
+        val = (creds.get(key) or "").strip()
+        if val:
+            return val
+    return ""
+
+
+def novnc_url() -> str:
+    return f"http://{NOVNC_PUBLIC}:{NOVNC_PORT}/vnc.html?autoconnect=true&resize=scale"
+
+
+def desktop_payload(listening: bool, extra: dict | None = None) -> dict:
+    payload = {
+        "ok": listening,
+        "listening": listening,
+        "url": novnc_url(),
+        "vnc_password": vnc_password_only(),
+        "hint": "VNC password, not the Linux login.",
+        "host": NOVNC_PUBLIC,
+        "port": NOVNC_PORT,
+    }
+    if extra:
+        payload.update(extra)
+    return payload
+
+
+def port_connectable(host: str, port: int, timeout: float = 0.6) -> bool:
+    try:
+        with socket.create_connection((host, port), timeout=timeout):
+            return True
+    except OSError:
+        return False
+
+
+def tunnel_listen_hosts(port: int) -> list[str]:
+    proc = subprocess.run(
+        ["ss", "-ltn", f"sport = :{port}"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    hosts: list[str] = []
+    for line in (proc.stdout or "").splitlines():
+        if str(port) not in line:
+            continue
+        for part in line.split():
+            if part.endswith(":" + str(port)):
+                hosts.append(part[: -len(":" + str(port))].strip("[]"))
+    return hosts
+
+
+def lan_tunnel_up() -> bool:
+    hosts = tunnel_listen_hosts(NOVNC_PORT)
+    if any(h in ("0.0.0.0", "*", "::", "") for h in hosts):
+        return port_connectable("127.0.0.1", NOVNC_PORT)
+    if any(not h.startswith("127.") and h not in ("::1",) for h in hosts):
+        return True
+    return False
+
+
+def stop_owned_tunnel() -> None:
+    pid = None
+    if PID_FILE.is_file():
+        try:
+            pid = int(PID_FILE.read_text(encoding="utf-8").strip())
+        except ValueError:
+            pid = None
+    if pid:
+        try:
+            os.kill(pid, signal.SIGTERM)
+        except ProcessLookupError:
+            pass
+        except PermissionError:
+            pass
+    name = target_name()
+    if name:
+        subprocess.run(
+            ["pkill", "-f", f"noca vm tunnel {name}"],
+            check=False,
+            capture_output=True,
+        )
+    try:
+        PID_FILE.unlink()
+    except FileNotFoundError:
+        pass
+    deadline = time.time() + 4
+    while time.time() < deadline and tunnel_listen_hosts(NOVNC_PORT):
+        time.sleep(0.2)
+
+
+def start_lan_tunnel() -> None:
+    name = target_name()
+    if not name:
+        raise RuntimeError("no target VM name in ~/.config/noca-home/target-name")
+    if lan_tunnel_up():
+        return
+    if tunnel_listen_hosts(NOVNC_PORT):
+        stop_owned_tunnel()
+    PID_FILE.parent.mkdir(parents=True, exist_ok=True)
+    log_path = PID_FILE.with_suffix(".log")
+    log_f = open(log_path, "ab", buffering=0)
+    proc = subprocess.Popen(
+        [
+            "noca",
+            "vm",
+            "tunnel",
+            name,
+            "--local-host",
+            NOVNC_BIND,
+            "--local-port",
+            str(NOVNC_PORT),
+        ],
+        env=noca_env(),
+        stdin=subprocess.DEVNULL,
+        stdout=log_f,
+        stderr=log_f,
+        start_new_session=True,
+    )
+    PID_FILE.write_text(str(proc.pid), encoding="utf-8")
+    deadline = time.time() + 12
+    while time.time() < deadline:
+        if proc.poll() is not None:
+            raise RuntimeError("noVNC tunnel exited while starting")
+        if port_connectable("127.0.0.1", NOVNC_PORT):
+            return
+        time.sleep(0.25)
+    raise RuntimeError("noVNC tunnel did not listen on port %s" % NOVNC_PORT)
 
 
 def vm_host() -> str:
@@ -659,6 +798,9 @@ class Handler(BaseHTTPRequestHandler):
             blob, ctype = fetch_screenshot()
             self.send_bytes(200, blob, ctype)
             return
+        if path == "/api/desktop":
+            self.send_json(200, desktop_payload(lan_tunnel_up()))
+            return
         m = re.fullmatch(r"/api/tasks/([^/]+)/(status|result|events|feedback)", path)
         if m:
             task_id, kind = m.group(1), m.group(2)
@@ -706,6 +848,16 @@ class Handler(BaseHTTPRequestHandler):
         self.send_json(404, {"error": "not found"})
 
     def handle_post(self, path: str, body: dict) -> None:
+        if path in ("/api/desktop", "/api/desktop/live"):
+            try:
+                start_lan_tunnel()
+            except Exception as exc:
+                self.send_json(502, desktop_payload(False, {"error": str(exc)}))
+                return
+            info = desktop_payload(True)
+            info["ok"] = True
+            self.send_json(200, info)
+            return
         if path == "/api/tasks":
             task_id = str(body.get("task_id") or "").strip()
             query = str(body.get("query") or "").strip()

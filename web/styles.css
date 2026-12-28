@@ -366,6 +366,23 @@ button.danger {
   color: #fda4af;
 }
 
+.vnc-pass {
+  margin: 0.75rem 0 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem 0.7rem;
+  align-items: baseline;
+}
+
+.vnc-pass code {
+  background: #0f0d0b;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 0.2rem 0.5rem;
+  font-size: 1rem;
+  user-select: all;
+}
+
 @media (max-width: 640px) {
   .top {
     flex-direction: column;

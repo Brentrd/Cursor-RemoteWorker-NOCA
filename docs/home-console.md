@@ -113,8 +113,10 @@ Check **Ask before each click** if you want Approve/Deny instead of `--approve-t
 | POST | `/api/tasks/:id/stop` | Stop |
 | POST | `/api/tasks/:id/resume` | Resume without a new query |
 | GET | `/api/screenshot` | PNG from the computer controller |
+| GET | `/api/desktop` | noVNC URL + VNC password + whether the tunnel is up |
+| POST | `/api/desktop/live` | Start LAN tunnel (`0.0.0.0:33609`) if needed, then same payload |
 
-The API never returns `NVIDIA_API_KEY`, SSH, or VNC passwords.
+The API never returns `NVIDIA_API_KEY` or SSH passwords. **Live view** returns the VNC password to the LAN page only (not git).
 
 A good first dashboard query (browser text, not screenshots):
 
@@ -132,8 +134,8 @@ Prefer a **direct URL** over “open the site then search.” Chromium in the VM
 | Want | How |
 | --- | --- |
 | Text answer | Result panel (`noca task result`) |
-| Still of the VM | **Refresh screenshot** on the page (mini PC proxies `GET https://<vm-ip>:8000/screenshot/`) |
-| Live view | `noca vm tunnel <vm> --local-port 33609` then SSH `-L 33609:127.0.0.1:33609` from the viewer. URL path `/vnc.html?autoconnect=true&resize=scale`. Password is **VNC_PASSWORD**, not `brentrd`. |
+| Still of the VM | **Show still** (mini PC proxies `GET https://<vm-ip>:8000/screenshot/`) |
+| Live view | **Live view** on the page: `POST /api/desktop/live` starts `noca vm tunnel --local-host 0.0.0.0 --local-port 33609` and opens `http://bdastrup-mini.lan:33609/vnc.html?autoconnect=true&resize=scale`. Password is **VNC_PASSWORD**, not the Linux login. Stay on the LAN; do not port-forward 33609. |
 
 Do not put localhost View-desktop URLs in chat as markdown links; Cursor rewrites them to a random port.
 

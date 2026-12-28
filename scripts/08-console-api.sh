@@ -29,8 +29,9 @@ mkdir -p "$UNIT_DIR"
 install -m 644 "$SRC_UNIT" "$UNIT_PATH"
 
 if command -v ufw >/dev/null && sudo ufw status 2>/dev/null | grep -q "Status: active"; then
-  log "Allowing TCP 8788 from 192.168.254.0/24"
+  log "Allowing TCP 8788 and 33609 from 192.168.254.0/24"
   sudo ufw allow from 192.168.254.0/24 to any port 8788 proto tcp comment 'noca-console LAN' || true
+  sudo ufw allow from 192.168.254.0/24 to any port 33609 proto tcp comment 'noca noVNC LAN' || true
 fi
 
 systemctl --user daemon-reload

@@ -11,6 +11,9 @@ Environment=PATH=%h/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin
 Environment=DOCKER_HOST=unix:///var/run/docker.sock
 Environment=NOCA_CONSOLE_BIND=0.0.0.0
 Environment=NOCA_CONSOLE_PORT=8788
+Environment=NOCA_NOVNC_BIND=0.0.0.0
+Environment=NOCA_NOVNC_PORT=33609
+Environment=NOCA_NOVNC_PUBLIC_HOST=bdastrup-mini.lan
 ExecStart=/usr/bin/python3 %h/noca-home/console-api/noca_console.py
 Restart=always
 RestartSec=5

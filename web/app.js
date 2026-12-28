@@ -325,7 +325,53 @@
     }, SHOT_MS);
   }
 
+  function showVnc(data) {
+    const wrap = $("vnc-wrap");
+    const code = $("vnc-password");
+    const hint = $("vnc-hint");
+    const linkWrap = $("live-link-wrap");
+    const link = $("live-link");
+    const status = $("live-status");
+    if (data.vnc_password) {
+      wrap.hidden = false;
+      code.textContent = data.vnc_password;
+      hint.textContent = data.hint || "VNC password, not the Linux login.";
+    } else {
+      wrap.hidden = false;
+      code.textContent = "(unavailable)";
+      hint.textContent = "Could not read VNC_PASSWORD from the mini PC.";
+    }
+    if (data.url) {
+      linkWrap.hidden = false;
+      link.href = data.url;
+      link.textContent = data.url;
+    }
+    status.hidden = false;
+    status.textContent = data.listening
+      ? "Tunnel is up on bdastrup-mini.lan:" + (data.port || "33609")
+      : data.error || "Tunnel did not start.";
+  }
+
+  async function liveView() {
+    const preview = window.open("about:blank", "noca-vnc");
+    $("shot-error").hidden = true;
+    try {
+      const data = await post("/api/desktop/live", {});
+      showVnc(data);
+      if (data.url && preview && !preview.closed) {
+        preview.location.replace(data.url);
+      } else if (data.url) {
+        window.open(data.url, "noca-vnc", "noopener");
+      }
+    } catch (err) {
+      if (preview && !preview.closed) preview.close();
+      $("shot-error").hidden = false;
+      $("shot-error").textContent = err.message;
+    }
+  }
+
   $("start").addEventListener("click", start);
+  $("live").addEventListener("click", liveView);
   $("shot").addEventListener("click", screenshot);
   watchEl.addEventListener("change", () => {
     if (watchEl.checked) screenshotLoop();
